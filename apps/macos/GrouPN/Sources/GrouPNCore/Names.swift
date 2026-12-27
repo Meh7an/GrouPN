@@ -84,7 +84,9 @@ public enum Names {
     private static func describe(_ agent: Groupn_Agent_V1_AgentError) -> String {
         switch agent.kind {
         case .busy: return Strings.errorBusy
-        case .agentFailure: return Strings.errorAgentFailure
+        // What the agent could not do, in its own sentence where it has one.
+        case .agentFailure(let failure):
+            return failure.detail.isEmpty ? Strings.errorAgentFailure : failure.detail
         case .noProfile: return Strings.errorNoProfile
         case .notConnected: return Strings.errorNotConnected
         case .lanUnavailable(let lan):

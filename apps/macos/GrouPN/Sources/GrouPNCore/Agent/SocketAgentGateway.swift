@@ -78,6 +78,14 @@ public struct SocketAgentGateway: AgentGateway {
         }
     }
 
+    public func listPeerNames() async throws(AgentCallError)
+        -> Groupn_Agent_V1_ListPeerNamesResponse
+    {
+        try await unary { agent, options in
+            try await agent.listPeerNames(Groupn_Agent_V1_ListPeerNamesRequest(), options: options)
+        }
+    }
+
     public func listServices() async throws(AgentCallError)
         -> Groupn_Agent_V1_ListServicesResponse
     {

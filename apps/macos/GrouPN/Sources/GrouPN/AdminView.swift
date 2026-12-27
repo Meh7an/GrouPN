@@ -6,6 +6,8 @@ import SwiftUI
 /// from a peer's services to the Services list, and from an area to the hub.
 struct AdminView: View {
     let admin: AdminModel
+    /// Whether the agent knows names of peers.
+    let knowsNames: Bool
     let changeHub: () -> Void
 
     /// The pages that say which hub Admin is for, and how to manage another.
@@ -35,7 +37,7 @@ struct AdminView: View {
                 case .unavailable: unavailable
                 case .unlock: AdminUnlockView(admin: admin)
                 case .hub: hub
-                case .peers, .bundles: AdminPeersView(admin: admin)
+                case .peers, .bundles: AdminPeersView(admin: admin, knowsNames: knowsNames)
                 case .auditLog: AdminAuditView(audit: admin.audit)
                 case .services, .peerServices: AdminServicesView(admin: admin)
                 case .settings: AdminSettingsView(settings: admin.settings)

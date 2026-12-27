@@ -53,6 +53,8 @@ public struct PeerRow: Sendable, Equatable, Identifiable {
     public var presence: PresenceKind
     /// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
     public var line: String
+    /// "Also bank, files", for a device with names set by hand.
+    public var also: String?
     /// The row as a screen reader says it.
     public var accessibleName: String
 }
@@ -102,6 +104,8 @@ struct Devices {
     let hubs: [HubStatus]
     /// The selected hub's own lists, for its services; nil while its LAN can't be read.
     let snapshot: LanSnapshot?
+    /// The names of every hub's peers; nil where none works, and before a read.
+    let names: PeerNames?
     let text: LanText
 
     /// The selected hub's peers as a list of devices: what an agent that lists one hub answers,
@@ -233,7 +237,7 @@ struct Devices {
     // The Peers view
 
     func rows(_ query: String) -> [PeerRow] {
-        list.devices.filter { matches($0, query) }.compactMap(row)
+        list.devices.filter { matches($0, query) }.compactMap { row($0, query) }
     }
 
     /// By any name, ignoring case, by any address, and by a hub where hubs are named.
@@ -244,9 +248,10 @@ struct Devices {
         return query.isEmpty
             || names.contains { $0.range(of: query, options: .caseInsensitive) != nil }
             || device.addresses.contains { $0.peer.host.address.contains(query) }
+            || self.names?.matches(device, query) == true
     }
 
-    private func row(_ device: Device) -> PeerRow? {
+    private func row(_ device: Device, _ query: String) -> PeerRow? {
         guard let first = device.addresses.first else { return nil }
         let presence = Self.presence(device)
         var parts = [LanText.kindName(device.kind), text.presenceLine(presence)]
@@ -265,8 +270,9 @@ struct Devices {
             RowAddress(address: $0.peer.host.address, hub: namedHub($0.hub))
         }
         let leftOut = device.addresses.count - shown.count
+        let also = names.flatMap { PeerNames.alsoLine($0.also(device, query)) }
         let spoken =
-            [device.name] + parts
+            [device.name] + (also.map { [$0] } ?? []) + parts
             + shown.map { place in place.hub.map { Strings.onHub(place.address, $0) } ?? place.address }
             + (leftOut > 0 ? [Strings.moreAddressesSpoken(leftOut)] : [])
         return PeerRow(
@@ -276,6 +282,7 @@ struct Devices {
             more: leftOut > 0 ? Strings.moreAddresses(leftOut) : nil,
             presence: PresenceKind(presence),
             line: LanText.wrappingLine(parts),
+            also: also,
             accessibleName: spoken.joined(separator: Strings.nameSeparator)
         )
     }
@@ -309,6 +316,13 @@ struct Devices {
         )
     }
 
+    /// "nas-04 · Online", which copies the name; nil for a device without one that answers.
+    func trayName(_ device: Device) -> TrayName? {
+        guard let name = names?.first(device) else { return nil }
+        let parts = [name, text.presenceLine(Self.presence(device))]
+        return TrayName(name: name, label: parts.joined(separator: Strings.lineSeparator))
+    }
+
     // A peer's page
 
     func page(_ device: Device) -> PeerPage {
@@ -333,6 +347,7 @@ struct Devices {
             address: first?.peer.host.address ?? "",
             path: first.flatMap { $0.hasPresence ? path($0) : nil },
             entries: namesHubs ? device.addresses.map { entry(device, $0) } : [],
+            names: names?.page(device),
             subnets: device.addresses.filter { !$0.peer.subnets.isEmpty }.map { place in
                 SubnetGroup(
                     label: Strings.publishedSubnets(place.peer.subnets.count, namedHub(place.hub)),
@@ -389,6 +404,7 @@ struct PeerPage: Equatable {
     var path: String?
     /// An entry per address where several hubs list peers, in place of `address` and `path`.
     var entries: [AddressEntry] = []
+    var names: PeerNamesPart?
     var subnets: [SubnetGroup] = []
     var servicesTitle = ""
     var services: [ServiceRow] = []

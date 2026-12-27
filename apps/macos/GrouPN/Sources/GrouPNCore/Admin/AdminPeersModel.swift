@@ -7,6 +7,8 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
     public var kind: DeviceKind
     public var address: String
     public var subnets: String
+    /// The names an admin gave it besides its own, in their order.
+    public var names: [String] = []
     /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
     public var groupnApp = false
 
@@ -39,8 +41,20 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
         Strings.adminRevokeTitle(name)
     }
 
+    /// "Also bank, files", the row's last line; nil for a peer with its own name only.
+    public var also: String? {
+        PeerNames.alsoLine(names)
+    }
+
+    /// Whether the peer has `name`, as its own or by hand.
+    func has(_ name: String) -> Bool {
+        self.name == name || names.contains(name)
+    }
+
+    /// The confirmation's text, with what happens to the names the peer was given.
     public var revokeBody: String {
-        Strings.adminRevokeBody(name)
+        let body = Strings.adminRevokeBody(name)
+        return names.isEmpty ? body : "\(body) \(Strings.adminRevokeNames(names))"
     }
 
     public var revokeButton: String {
@@ -56,7 +70,7 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
     }
 
     public var accessibleName: String {
-        Strings.adminPeerRowName(name, kindLabel, detail)
+        Strings.adminPeerRowName(name, also: also, kindLabel, detail)
     }
 }
 
@@ -71,6 +85,12 @@ public final class AdminPeersModel {
     @ObservationIgnored private let saver: any FileSaver
     /// What the selected hub's addresses start with: "10.66.0.". A hub's network is a /24.
     @ObservationIgnored private var overlayPrefix = ""
+
+    /// The selected hub's name.
+    private var hub: String?
+    /// Whether the hub takes names set by hand; an older one does not. Nil before its peers were
+    /// read.
+    private var takesNames: Bool?
 
     public private(set) var rows: [AdminPeerRow] = []
     public private(set) var isBusy = false
@@ -106,8 +126,15 @@ public final class AdminPeersModel {
         overlayPrefix = address.lastIndex(of: ".").map { String(address[...$0]) } ?? ""
     }
 
+    func setHub(_ name: String?) {
+        if hub != name {
+            hub = name
+        }
+    }
+
     /// Forgets what was read from the hub before.
     func forget() {
+        takesNames = nil
         rows = []
         error = nil
         notice = nil
@@ -124,9 +151,9 @@ public final class AdminPeersModel {
             switch answer {
             case .peers(let list):
                 rows = list.peers
-                    .map(\.peer)
-                    .sorted { $0.host.number < $1.host.number }
+                    .sorted { $0.peer.host.number < $1.peer.host.number }
                     .map(Self.row)
+                takesNames = list.takesManualNames
                 error = nil
             case .error(let refusal):
                 error = Names.describe(refusal)
@@ -208,6 +235,48 @@ public final class AdminPeersModel {
         }
         notice = Strings.adminMoved(row.name, overlayPrefix + String(host))
         return true
+    }
+
+    /// Whether a peer's menu has Names….
+    public var canNamePeers: Bool {
+        takesNames == true
+    }
+
+    /// The line under the peers for a hub from before names set by hand; nil for one that takes
+    /// them, and with an agent that does not know names itself (`knowsNames`).
+    public func oldNamesHub(knowsNames: Bool) -> String? {
+        guard knowsNames, takesNames == false, let hub else { return nil }
+        return Strings.adminNamesOldHub(hub)
+    }
+
+    /// The Names sheet of a peer; nil where the hub takes none.
+    public func newNamesForm(_ row: AdminPeerRow) -> PeerNamesForm? {
+        guard canNamePeers, let hub else { return nil }
+        return PeerNamesForm(row, hub: hub, peers: rows)
+    }
+
+    /// Reads the hub's list again for the sheet, so it starts from what the hub has now.
+    public func prepare(_ form: PeerNamesForm) async {
+        await load()
+        form.finishRead(rows, failure: error)
+    }
+
+    /// Signs the peer's whole list of names once, a typed one included. Returns true once saved. A
+    /// name another peer took meanwhile is marked in the list; any other refusal shows above it.
+    public func saveNames(_ form: PeerNamesForm) async -> Bool {
+        guard !isBusy, let action = form.beginSave() else { return false }
+        let result = await run(action)
+        if result.succeeded {
+            notice = Strings.auditNamesChanged(form.peer)
+            return true
+        }
+        if case .nameTaken(let taken)? = result.refusal?.code, form.refuse(taken: taken.name) {
+            await load()
+            form.finishRead(rows, failure: error)
+        } else {
+            form.fail(result.error)
+        }
+        return false
     }
 
     /// Revokes a peer, once the user confirmed it.
@@ -299,17 +368,22 @@ public final class AdminPeersModel {
     private func show(_ result: AdminResult, on form: AddPeerForm) {
         switch result.refusal?.code {
         case .addressTaken: form.host.error = result.error
-        case .nameTaken: form.nameError = result.error
+        case .nameTaken(let taken):
+            let owner = rows.first { $0.has(taken.name) }?.name
+            form.nameError =
+                owner.map { Strings.errorNameUsed(taken.name, $0) } ?? result.error
         default: form.error = result.error
         }
     }
 
-    private static func row(_ peer: Groupn_Agent_V1_Peer) -> AdminPeerRow {
-        AdminPeerRow(
+    private static func row(_ status: Groupn_Agent_V1_PeerStatus) -> AdminPeerRow {
+        let peer = status.peer
+        return AdminPeerRow(
             name: peer.name,
             kind: peer.kind,
             address: peer.hasHost ? Names.name(of: peer.host) : "",
             subnets: peer.subnets.joined(separator: ", "),
+            names: status.manualNames,
             groupnApp: peer.groupnApp
         )
     }

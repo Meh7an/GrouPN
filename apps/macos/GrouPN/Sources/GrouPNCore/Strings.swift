@@ -317,6 +317,39 @@ public enum Strings {
     static func copyAddress(_ address: String, _ label: String) -> String {
         "Copy \(address), \(label)"
     }
+    // The names of a peer
+    public static let peerNames = "Names"
+    static let peerNamesUse = "Use them wherever you would type the address."
+    /// `peerNamesUse` on the page of a device with several addresses.
+    static func peerNamesLeadTo(_ address: String) -> String {
+        "\(peerNamesUse) They lead to \(address)."
+    }
+    static func peerNamesClash(_ name: String) -> String {
+        "If this Mac's network or another VPN also has a device called \(name), the short name leads there. The full name always leads here."
+    }
+    static let peerNameOwn = "Its own name"
+    static func peerNameOn(_ hub: String) -> String { "Its name on \(hub)" }
+    static let peerNameByHand = "Set by hand"
+    /// Under a name whose short form leads to a peer of that name on another hub.
+    static func peerNameShortElsewhere(_ peer: String, _ hub: String) -> String {
+        "Its full name. The short one leads to \(peer) on \(hub)"
+    }
+    /// `peerNameShortElsewhere` where that peer has another name of its own.
+    static func peerNameShortAnother(_ hub: String) -> String {
+        "Its full name. The short one leads to another device on \(hub)"
+    }
+    /// The line of a device with names set by hand: "Also cache, docs, 6 more".
+    static func peerAlso(_ names: [String], _ more: Int) -> String {
+        let shown = names.joined(separator: nameSeparator)
+        return more == 0 ? "Also \(shown)" : "Also \(shown), \(more) more"
+    }
+    static func copyPeerName(_ name: String) -> String { "Copy \(name)" }
+    static func peerNameOptions(_ name: String) -> String { "More for \(name)" }
+    public static let copyShortName = "Copy Name"
+    public static let copyFullName = "Copy Full Name"
+    public static let nameCopied = "Name copied"
+    public static let menuCopyPeerName = "Copy Peer Name"
+    public static func copyMyName(_ name: String) -> String { "Copy My Name (\(name))" }
     /// On the page of a device that is not on the selected hub.
     static func servicesOfSelected(_ hub: String) -> String {
         "Services show for the selected hub, \(hub)."
@@ -1175,7 +1208,13 @@ public enum Strings {
 
     // Admin refusals
     static func errorNameTaken(_ name: String) -> String {
-        "\(name) is already a peer. Pick another name."
+        "\(name) is taken. Pick another name."
+    }
+    /// `errorNameTaken` where the app knows which peer has the name, as its own or by hand.
+    static func errorNameUsed(_ name: String, _ peer: String) -> String {
+        name == peer
+            ? "\(name) is already a peer. Pick another name."
+            : "\(name) is used by \(peer). Pick another name."
     }
     static func errorPeerNotFound(_ name: String) -> String {
         "\(name) is no longer on the server's peers list."
@@ -1242,8 +1281,10 @@ public enum Strings {
     static func adminPeerCount(_ count: Int) -> String { "\(count) peers" }
 
     // Admin: peers and bundles
-    static func adminPeerRowName(_ name: String, _ kind: String, _ detail: String) -> String {
-        "\(name), \(kind), \(detail)"
+    static func adminPeerRowName(
+        _ name: String, also: String? = nil, _ kind: String, _ detail: String
+    ) -> String {
+        [name, also, kind, detail].compactMap(\.self).joined(separator: nameSeparator)
     }
     public static let adminAddPeer = "Add Peer…"
     public static let adminAddPeerTitle = "Add a Peer"
@@ -1285,6 +1326,50 @@ public enum Strings {
     static func adminRevokeTitle(_ name: String) -> String { "Revoke \(name)?" }
     static func adminRevokeBody(_ name: String) -> String {
         "\(name) loses access now. Its keys can't be restored; it would need a new bundle."
+    }
+    /// The confirmation's last sentence for a peer with names set by hand; all of them up to three,
+    /// else how many.
+    static func adminRevokeNames(_ names: [String]) -> String {
+        switch names.count {
+        case 1: "Its name \(names[0]) becomes free."
+        case ...3: "Its names \(joinNames(names)) become free."
+        default: "Its \(names.count) other names become free."
+        }
+    }
+
+    // Admin: the names of a peer
+    public static let adminNames = "Names…"
+    static func adminNamesTitle(_ peer: String) -> String { "Names of \(peer)" }
+    static func adminNamesIntro(_ hub: String, _ peer: String) -> String {
+        "Peers on \(hub) reach \(peer) by these names too. Its own name stays."
+    }
+    static func adminNamesNone(_ peer: String) -> String { "\(peer) has only its own name." }
+    public static let adminNamesField = "Another name"
+    static func adminNamesCount(_ count: Int, _ most: Int) -> String { "\(count) of \(most)" }
+    static func adminNamesLimit(_ most: Int) -> String {
+        "A peer can have \(most) more names at most. Remove one to add another."
+    }
+    public static let adminNamesSave = "Save Names"
+    static let adminNamesSaving = "Saving. Your key may ask you to confirm."
+    static func adminNameReserved(_ name: String) -> String {
+        "Programs look up \(name) by themselves, so no peer can have this name."
+    }
+    static func adminNameTwice(_ peer: String, _ name: String) -> String {
+        "\(peer) already has the name \(name)."
+    }
+    /// Under a name in the list that another peer took since the sheet opened.
+    static func adminNameLost(_ name: String, _ peer: String) -> String {
+        name == peer
+            ? "\(name) is a peer now. Remove it here to save the others."
+            : "\(name) is used by \(peer) now. Remove it here to save the others."
+    }
+    /// What VoiceOver says once a name is in the list: "cloud added, 3 of 8".
+    static func adminNameAdded(_ name: String, _ count: String) -> String {
+        "\(name) added, \(count)"
+    }
+    static func adminNameRemove(_ name: String) -> String { "Remove \(name)" }
+    static func adminNamesOldHub(_ hub: String) -> String {
+        "\(hub) needs a newer version to give peers more names."
     }
     public static let adminSignsNote =
         "Your key signs this change when you confirm, and it is written to the audit log."

@@ -163,6 +163,11 @@ final class FakeGateway: AgentGateway {
         var appAdapterReads = 0
         /// While set, ListAdapterExceptions fails with it, such as UNIMPLEMENTED.
         var appAdapterFault: AgentCallError?
+        var nameReads = 0
+        /// Answers ListPeerNames; by default as an agent from before there were names.
+        var namesReply: Reply<Groupn_Agent_V1_ListPeerNamesResponse> = {
+            () async throws(AgentCallError) in throw .unimplemented("no ListPeerNames")
+        }
     }
 
     typealias Reply<Response> = @Sendable () async throws(AgentCallError) -> Response
@@ -230,6 +235,7 @@ final class FakeGateway: AgentGateway {
     var exitsSet: [Exit] { state.withLock { $0.exitsSet } }
     var peerReads: Int { state.withLock { $0.peerReads } }
     var deviceReads: Int { state.withLock { $0.deviceReads } }
+    var nameReads: Int { state.withLock { $0.nameReads } }
     var serviceReads: Int { state.withLock { $0.serviceReads } }
     var addressesRequested: [UInt32] { state.withLock { $0.addressesRequested } }
     var localReads: Int { state.withLock { $0.localReads } }
@@ -283,6 +289,14 @@ final class FakeGateway: AgentGateway {
         let reply = state.withLock {
             $0.deviceReads += 1
             return $0.devicesReply
+        }
+        return try await reply()
+    }
+
+    func listPeerNames() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeerNamesResponse {
+        let reply = state.withLock {
+            $0.nameReads += 1
+            return $0.namesReply
         }
         return try await reply()
     }

@@ -199,6 +199,7 @@ struct AdminTests {
     @Test func aTakenNameOrAddressShowsOnItsField() async {
         let admin = await fixture.unlockedAdmin()
         let peers = admin.peers
+        await peers.load()
         let form = peers.newAddForm()
         form.name = "desk-01"
         form.host.input = "40"

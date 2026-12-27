@@ -79,6 +79,7 @@ struct MainWindowView: View {
             case .status:
                 StatusView(
                     status: shell.status,
+                    ownName: shell.lan.ownName,
                     selectedHub: shell.hubs.selected?.id,
                     openHubs: shell.showHubs,
                     editRules: shell.showRules,
@@ -99,7 +100,9 @@ struct MainWindowView: View {
         case .localServices:
             LocalServicesView(local: shell.local)
         case .admin:
-            AdminView(admin: shell.admin, changeHub: shell.showHubs)
+            AdminView(
+                admin: shell.admin, knowsNames: shell.lan.knowsNames, changeHub: shell.showHubs
+            )
         case .diagnostics:
             DiagnosticsView(diagnostics: shell.diagnostics)
         case .adapters:

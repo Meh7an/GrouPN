@@ -109,6 +109,11 @@ private struct PeerRowButton: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.leading)
+                    if let also = row.also {
+                        Text(also)
+                            .font(.caption)
+                            .multilineTextAlignment(.leading)
+                    }
                 }
                 Spacer(minLength: 8)
                 addresses
@@ -215,8 +220,11 @@ struct PeerDetailView: View {
     @ViewBuilder private var details: some View {
         if detail.entries.isEmpty {
             oneAddress
+            PeerNamesView(lan: lan, detail: detail)
+            subnets
         } else {
             addressPerHub
+            PeerNamesView(lan: lan, detail: detail)
         }
         if detail.isPhoneNoteVisible {
             Text(Strings.phoneNote)
@@ -272,7 +280,7 @@ struct PeerDetailView: View {
         }
     }
 
-    @ViewBuilder private var oneAddress: some View {
+    private var oneAddress: some View {
         Card {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -303,6 +311,9 @@ struct PeerDetailView: View {
                 .accessibilityElement(children: .combine)
             }
         }
+    }
+
+    private var subnets: some View {
         ForEach(detail.subnets) { group in
             VStack(alignment: .leading, spacing: 4) {
                 Text(group.label)
@@ -317,6 +328,77 @@ struct PeerDetailView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+}
+
+/// The names that lead to the peer (design/screens/ScreenPeerNamesMacLinux.dc.html), each with Copy
+/// and a menu that also copies the full name, and when that one is needed.
+private struct PeerNamesView: View {
+    let lan: LanModel
+    let detail: PeerDetailModel
+
+    var body: some View {
+        if let names = detail.names {
+            VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Strings.peerNames)
+                        .font(.headline)
+                        .accessibilityAddTraits(.isHeader)
+                    caption(names.intro)
+                }
+                Card {
+                    ForEach(names.rows) { row in
+                        if row.id != names.rows.first?.id {
+                            Divider().padding(.leading, 12)
+                        }
+                        rowView(row)
+                    }
+                }
+                if let clash = names.clash {
+                    caption(clash)
+                }
+            }
+        }
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func rowView(_ row: PeerNameRow) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.name)
+                    .fontWeight(.semibold)
+                    .fixedSize(horizontal: false, vertical: true)
+                caption(row.note)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 0)
+            Button(Strings.actionCopy) { copy(row.name) }
+                .accessibilityLabel(row.copyName)
+            IconMenu(name: row.optionsName) { items(row) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .contextMenu { items(row) }
+    }
+
+    @ViewBuilder private func items(_ row: PeerNameRow) -> some View {
+        Button(Strings.copyShortName) { copy(row.name) }
+        Button {
+            copy(row.fullName)
+        } label: {
+            Text(Strings.copyFullName)
+            Text(row.fullName)
+        }
+    }
+
+    private func copy(_ name: String) {
+        Task { await lan.copyName(name) }
     }
 }
 

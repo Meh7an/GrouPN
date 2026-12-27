@@ -3,11 +3,17 @@ import SwiftUI
 
 extension AddPeerForm: Identifiable {}
 
-/// Admin's Peers and Bundles: the same list, with Add Peer…, Move and Revoke on Peers and Save
-/// Bundle… on Bundles. Each change asks the key to sign.
+/// Admin's Peers and Bundles: the same list, with Add Peer…, Names, Move and Revoke on Peers and
+/// Save Bundle… on Bundles. Each change asks the key to sign.
 struct AdminPeersView: View {
     let admin: AdminModel
+    let knowsNames: Bool
 
+    /// The peer whose menu has the focus.
+    @FocusState private var focused: String?
+    /// The peer the Names sheet was opened for, whose menu takes the focus back.
+    @State private var named: String?
+    @State private var naming: PeerNamesForm?
     @State private var adding: AddPeerForm?
     @State private var moving: Moving?
     @State private var revoking: AdminPeerRow?
@@ -67,6 +73,15 @@ struct AdminPeersView: View {
                     }
                 }
             }
+            if !isBundles, let old = peers.oldNamesHub(knowsNames: knowsNames) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "info.circle")
+                        .accessibilityHidden(true)
+                    Text(old)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
             if !isBundles {
                 Text(Strings.adminSignsNote)
                     .font(.caption)
@@ -76,6 +91,11 @@ struct AdminPeersView: View {
         }
         .sheet(item: $adding) { form in
             AddPeerSheet(form: form, peers: peers)
+        }
+        .sheet(item: $naming) {
+            focused = named
+        } content: { form in
+            PeerNamesSheet(form: form, peers: peers)
         }
         .sheet(item: $moving) { moving in
             MovePeerSheet(row: moving.row, field: moving.field, peers: peers)
@@ -106,6 +126,11 @@ struct AdminPeersView: View {
                 Text(row.detail)
                     .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
+                if let also = row.also {
+                    Text(also)
+                        .font(.caption)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(row.accessibleName)
@@ -116,6 +141,7 @@ struct AdminPeersView: View {
                 IconMenu(name: row.optionsName) {
                     rowActions(row)
                 }
+                .focused($focused, equals: row.id)
                 .disabled(!peers.canChange)
             }
         }
@@ -145,6 +171,13 @@ struct AdminPeersView: View {
     }
 
     @ViewBuilder private func rowActions(_ row: AdminPeerRow) -> some View {
+        if peers.canNamePeers {
+            Button(Strings.adminNames) {
+                named = row.id
+                naming = peers.newNamesForm(row)
+            }
+            .disabled(!peers.canChange)
+        }
         Button(Strings.adminMove) {
             moving = Moving(row: row, field: peers.newMoveField(row))
         }

@@ -73,6 +73,8 @@ public final class LanModel {
     /// dropped.
     @ObservationIgnored private var devicesGeneration = 0
     @ObservationIgnored private var fetchingDevices: Int?
+    /// Counts the reads of the names, so that the answer to an older one is dropped.
+    @ObservationIgnored private var namesGeneration = 0
 
     private var phase = Phase.none
     private var internet = false
@@ -114,6 +116,9 @@ public final class LanModel {
     private var devicesError: String?
     /// The last answer came from an agent that lists the selected hub only.
     private var isOlderAgent = false
+    /// The names of this device and of every hub's peers; nil before a read, and from an agent
+    /// before there were any.
+    private var names: PeerNameList?
     /// What VoiceOver says about hubs that stopped answering.
     public private(set) var announcement: HubAnnouncement?
 
@@ -277,7 +282,55 @@ public final class LanModel {
         } else {
             return nil
         }
-        return Devices(list: list, hubs: hubs, snapshot: snapshot, text: text)
+        return Devices(
+            list: list, hubs: hubs, snapshot: snapshot, names: PeerNames(names), text: text
+        )
+    }
+
+    // The peers' names
+
+    /// Whether the agent knows names of peers, so a hub that takes none by hand is an older one.
+    public var knowsNames: Bool {
+        names != nil
+    }
+
+    /// The name others reach this device by on the selected hub, in the form that works; nil while
+    /// none answers.
+    public var ownName: String? {
+        guard let selected = hubs.first(where: \.selected) else { return nil }
+        return PeerNames(names)?.own(hub: selected.id, address: selected.address)
+    }
+
+    /// Asks for the names as soon as a hub is added, renamed or selected, or its connection
+    /// changes; every read of the lists asks for them too.
+    private func followNames(from before: [HubStatus]) {
+        func named(_ hubs: [HubStatus]) -> [[String]] {
+            hubs.map { hub in
+                let isInternet = hub.connection.connected.selection.profile == .internet
+                return [hub.id, hub.name, hub.address, "\(HubState(hub))", "\(isInternet)"]
+            }
+        }
+        if named(before) != named(hubs) {
+            Task { await readNames() }
+        }
+    }
+
+    /// Reads the names; they stay as they were after a read that failed.
+    private func readNames() async {
+        namesGeneration += 1
+        let generation = namesGeneration
+        let answer: PeerNameList?
+        do {
+            guard case .names(let list)? = try await gateway.listPeerNames().result else { return }
+            answer = list
+        } catch AgentCallError.unimplemented {
+            answer = nil
+        } catch {
+            return
+        }
+        if generation == namesGeneration {
+            names = answer
+        }
     }
 
     /// Reads the peers of every hub again as soon as one of them connects, leaves or stops
@@ -307,7 +360,10 @@ public final class LanModel {
     public func apply(_ status: AgentStatus) {
         let hubsBefore = hubs
         hubs = status.profiles
-        defer { followHubs(from: hubsBefore) }
+        defer {
+            followHubs(from: hubsBefore)
+            followNames(from: hubsBefore)
+        }
         let selection = status.activeSelection ?? (status.hasSelection ? status.selection : nil)
         ownAddress = status.hasAddress ? status.address : nil
         phase =
@@ -359,6 +415,8 @@ public final class LanModel {
         setSavedMode(false)
         followHubs(from: hubsBefore)
         isOlderAgent = false
+        names = nil
+        namesGeneration += 1
     }
 
     /// Tells whether the Peers view, the Services view or a peer's page shows. While one does
@@ -387,10 +445,13 @@ public final class LanModel {
     /// The menu-bar menu's peers: the first `TrayPeers.limit` in the Peers view's order, and "All
     /// 14 Peers…" when there are more.
     public var trayPeers: TrayPeers {
-        guard let shown = devicesShown else { return TrayPeers() }
+        let areNamed = PeerNames(names) != nil
+        guard let shown = devicesShown else { return TrayPeers(names: areNamed ? [] : nil) }
         let all = shown.list.devices
+        let first = all.prefix(TrayPeers.limit)
         return TrayPeers(
-            items: all.prefix(TrayPeers.limit).compactMap(shown.trayPeer),
+            items: first.compactMap(shown.trayPeer),
+            names: areNamed ? first.compactMap(shown.trayName) : nil,
             moreLabel: all.count > TrayPeers.limit ? Strings.menuAllPeers(all.count) : nil
         )
     }
@@ -488,12 +549,14 @@ public final class LanModel {
         await readLists()
     }
 
-    /// Reads the peers of every hub and the selected hub's lists, both at once: the agent may wait
-    /// seconds for a slow hub.
+    /// Reads the peers of every hub, the selected hub's lists and the names, all at once: the agent
+    /// may wait seconds for a slow hub.
     private func readLists() async {
         async let everyHub: Void = readDevices()
+        async let named: Void = readNames()
         await readSelected()
         await everyHub
+        await named
     }
 
     private func updateRefreshing() {
@@ -593,6 +656,12 @@ public final class LanModel {
     public func copyAddress(_ address: String) async {
         clipboard.setText(address)
         await showNotice(Strings.addressCopied)
+    }
+
+    /// Copies a peer's name, in either form.
+    public func copyName(_ name: String) async {
+        clipboard.setText(name)
+        await showNotice(Strings.nameCopied)
     }
 
     public func copyService(_ row: ServiceRow) async {
@@ -889,6 +958,11 @@ public final class PeerDetailModel {
     /// An entry per address where several hubs list peers, in place of `address` and `path`.
     public var entries: [AddressEntry] {
         page?.entries ?? []
+    }
+
+    /// Nil while no name leads to the device.
+    public var names: PeerNamesPart? {
+        page?.names
     }
 
     public var subnets: [SubnetGroup] {

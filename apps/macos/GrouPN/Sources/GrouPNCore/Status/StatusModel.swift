@@ -32,6 +32,7 @@ public final class StatusModel {
     public private(set) var actionError: String?
     /// True for a moment after a copy, while the notice shows.
     public private(set) var isAddressCopied = false
+    public private(set) var isNameCopied = false
     /// True while a connect or disconnect call is on its way.
     public private(set) var isActing = false
     /// True while a profile or exit route change is on its way.
@@ -380,14 +381,27 @@ public final class StatusModel {
     /// Copies the address and shows the notice for a moment.
     public func copyAddress() async {
         guard let address else { return }
-        clipboard.setText(address)
         isAddressCopied = true
+        isNameCopied = false
+        await copy(address)
+    }
+
+    /// Copies the name others reach this device by, and shows the notice for a moment.
+    public func copyName(_ name: String) async {
+        isNameCopied = true
+        isAddressCopied = false
+        await copy(name)
+    }
+
+    private func copy(_ text: String) async {
+        clipboard.setText(text)
         copies += 1
         let copy = copies
         try? await delay(Self.copiedNoticeTime)
         // A newer copy keeps the notice up for its own full time.
         if copy == copies {
             isAddressCopied = false
+            isNameCopied = false
         }
     }
 

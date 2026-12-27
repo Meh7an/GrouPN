@@ -140,6 +140,7 @@ public final class AdminModel {
     /// Takes a status from the agent's stream.
     public func apply(_ status: AgentStatus) {
         peers.setAddress(status.hasAddress ? status.address : "")
+        peers.setHub(status.selectedHub?.name)
         followHub(status)
         let selection = status.activeSelection ?? (status.hasSelection ? status.selection : nil)
         let internet = selection?.profile == .internet

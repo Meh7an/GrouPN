@@ -81,6 +81,19 @@ final class TrayContextMenu {
         peersItem.submenu = peers
         peersItem.isEnabled = !model.peers.items.isEmpty
         menu.addItem(peersItem)
+        if let named = model.peers.names {
+            let names = NSMenu()
+            names.autoenablesItems = false
+            for peer in named {
+                names.addItem(ActionItem(peer.label) {
+                    Task { await lan.copyName(peer.name) }
+                })
+            }
+            let namesItem = NSMenuItem(title: Strings.menuCopyPeerName, action: nil, keyEquivalent: "")
+            namesItem.submenu = names
+            namesItem.isEnabled = !named.isEmpty
+            menu.addItem(namesItem)
+        }
         if let more = model.peers.moreLabel {
             menu.addItem(ActionItem(more) { [shell] in
                 shell.showPeers()

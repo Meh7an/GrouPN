@@ -62,6 +62,10 @@ public protocol AgentGateway: Sendable {
     /// seconds at most for a slow hub.
     func listDevices() async throws(AgentCallError) -> Groupn_Agent_V1_ListDevicesResponse
 
+    /// Lists the names this device and every hub's peers are reached by (revision 29). It asks no
+    /// hub.
+    func listPeerNames() async throws(AgentCallError) -> Groupn_Agent_V1_ListPeerNamesResponse
+
     /// Lists every announced service with the server's last reachability check.
     func listServices() async throws(AgentCallError) -> Groupn_Agent_V1_ListServicesResponse
 

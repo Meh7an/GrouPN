@@ -9,17 +9,26 @@ public struct TrayPeer: Sendable, Equatable {
     }
 }
 
+/// One peer's name in the menu-bar menu: "nas-04 · Online", which copies the name.
+public struct TrayName: Sendable, Equatable {
+    public var name: String
+    public var label: String
+}
+
 /// The menu-bar menu's peers: the first `limit` in the Peers view's order, and "All 14 Peers…"
 /// when there are more.
 public struct TrayPeers: Sendable, Equatable {
     public static let limit = 10
 
     public var items: [TrayPeer]
+    /// The names of the same peers; nil where no name works.
+    public var names: [TrayName]?
     /// "All 14 Peers…" when the LAN holds more peers than the menu lists; else nil.
     public var moreLabel: String?
 
-    public init(items: [TrayPeer] = [], moreLabel: String? = nil) {
+    public init(items: [TrayPeer] = [], names: [TrayName]? = nil, moreLabel: String? = nil) {
         self.items = items
+        self.names = names
         self.moreLabel = moreLabel
     }
 }
@@ -42,7 +51,7 @@ public struct TrayHub: Sendable, Equatable, Identifiable {
 
 /// The menu-bar item's right-click menu, with the Windows tray menu's items: the state line,
 /// the hero's action, the Hubs submenu where there are several, the Profile and Exit Route
-/// submenus, Copy My Address, Copy Peer Address, Open GrouPN and Quit. Every item also lives in
+/// submenus, Copy My Address, Copy Peer Address, Copy Peer Name, Open GrouPN and Quit. Every item also lives in
 /// the main window.
 public struct TrayMenu: Sendable, Equatable {
     /// The menu's first line, disabled: "GrouPN · Connected in Full".

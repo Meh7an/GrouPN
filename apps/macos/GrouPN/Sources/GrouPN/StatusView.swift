@@ -6,6 +6,8 @@ import SwiftUI
 /// the hubs, address, exit route and rules rows.
 struct StatusView: View {
     let status: StatusModel
+    /// What others reach this device by on the selected hub, while a name of it answers.
+    let ownName: String?
     /// The selected hub's id, which the exit route and address sheets are about.
     let selectedHub: String?
     let openHubs: () -> Void
@@ -73,6 +75,7 @@ struct StatusView: View {
                 if status.isInfoCardVisible {
                     InfoCard(
                         status: status,
+                        ownName: ownName,
                         openHubs: openHubs,
                         changeExit: { exitPicker = status.makeExitPicker() },
                         changeAddress: { addressChange = status.makeAddressChange() },
@@ -84,6 +87,9 @@ struct StatusView: View {
 
                 if status.isAddressCopied {
                     Banner(text: Strings.addressCopied, kind: .success) { EmptyView() }
+                }
+                if status.isNameCopied {
+                    Banner(text: Strings.nameCopied, kind: .success) { EmptyView() }
                 }
             }
             .padding(Layout.margin)
@@ -121,6 +127,7 @@ struct ProfilePicker: View {
 /// The hubs, address, exit route, network, rules and kept-services rows, in one card.
 private struct InfoCard: View {
     let status: StatusModel
+    let ownName: String?
     let openHubs: () -> Void
     let changeExit: () -> Void
     let changeAddress: () -> Void
@@ -169,6 +176,11 @@ private struct InfoCard: View {
                         }
                         .capsuleButton()
                         IconMenu(name: Strings.addressOptions, systemImage: "ellipsis") {
+                            if let ownName {
+                                Button(Strings.copyMyName(ownName)) {
+                                    Task { await status.copyName(ownName) }
+                                }
+                            }
                             Button(status.changeAddressLabel, action: changeAddress)
                                 .disabled(!status.canChangeAddress)
                         }
