@@ -15,6 +15,7 @@ public sealed partial class AddressChangeDialog : ContentDialog
         Change = change;
         InitializeComponent();
         SuggestBoxes.Label(HostBox, NewAddressLabel);
+        SuggestBoxes.CloseDialogOnEscape(HostBox);
     }
 
     public AddressChange Change { get; }

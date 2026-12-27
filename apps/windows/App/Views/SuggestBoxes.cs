@@ -2,6 +2,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using VirtualKey = Windows.System.VirtualKey;
 
 namespace GrouPN.Views;
 
@@ -19,6 +20,20 @@ internal static class SuggestBoxes
             {
                 AutomationProperties.SetLabeledBy(editor, label);
                 AutomationProperties.SetHelpText(editor, AutomationProperties.GetHelpText(box));
+            }
+        };
+
+    /// <summary>
+    /// The box keeps Esc for itself, which closes the dialog everywhere else. A dialog that is
+    /// busy still refuses in its Closing.
+    /// </summary>
+    public static void CloseDialogOnEscape(AutoSuggestBox box) =>
+        box.PreviewKeyDown += (_, args) =>
+        {
+            if (args.Key == VirtualKey.Escape && Ancestors.Find<ContentDialog>(box) is { } dialog)
+            {
+                args.Handled = true;
+                dialog.Hide();
             }
         };
 

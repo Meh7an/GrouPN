@@ -147,12 +147,13 @@
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                                     <TextBlock
                                         Style="{StaticResource BodyStrongTextBlockStyle}"
-                                        Text="{x:Bind Name}" />
+                                        Text="{x:Bind Name}"
+                                        TextWrapping="Wrap" />
                                     <TextBlock
                                         Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Line}"
-                                        TextWrapping="WrapWholeWords" />
+                                        TextWrapping="Wrap" />
                                     <TextBlock
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Also}"

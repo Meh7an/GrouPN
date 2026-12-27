@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
 <!--
   The import preview (design/screens/ScreenRules.dc.html): what the file adds, how many lines
-  are skipped with each one behind Show skipped lines, then Import N rules or Cancel.
+  are skipped with each one behind Show skipped lines, then Import N rules or Cancel. It scrolls
+  on its own, as a ContentDialog does not, so large Text sizes cut nothing off.
 -->
 <ContentDialog
     x:Class="GrouPN.Views.RuleImportDialog"
@@ -17,43 +18,45 @@
     PrimaryButtonText="{x:Bind Preview.ImportLabel}"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <StackPanel Spacing="12">
-        <TextBlock
-            Style="{StaticResource BodyTextBlockStyle}"
-            Text="{x:Bind Preview.Summary}"
-            TextWrapping="WrapWholeWords" />
-        <TextBlock
-            Style="{StaticResource BodyTextBlockStyle}"
-            Text="{x:Bind Preview.Adapters}"
-            TextWrapping="WrapWholeWords"
-            Visibility="{x:Bind Preview.HasAdapters}" />
-        <InfoBar
-            Title="{x:Bind vm:Strings.AppAdaptersWarningTitleImport}"
-            IsClosable="False"
-            IsOpen="{x:Bind Preview.HasWarning}"
-            Message="{x:Bind rules:RuleImportPreview.Warning}"
-            Severity="Warning" />
-        <TextBlock
-            Style="{StaticResource BodyTextBlockStyle}"
-            Text="{x:Bind Preview.SkippedSummary}"
-            TextWrapping="WrapWholeWords"
-            Visibility="{x:Bind Preview.HasSkipped}" />
-        <Expander
-            HorizontalAlignment="Stretch"
-            HorizontalContentAlignment="Stretch"
-            Header="{x:Bind vm:Strings.ImportShowSkipped}"
-            Visibility="{x:Bind Preview.HasSkipped}">
-            <ItemsControl IsTabStop="False" ItemsSource="{x:Bind Preview.SkippedLines}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="x:String">
-                        <TextBlock
-                            Margin="0,2"
-                            Style="{StaticResource CaptionTextBlockStyle}"
-                            Text="{x:Bind}"
-                            TextWrapping="Wrap" />
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </Expander>
-    </StackPanel>
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Preview.Summary}"
+                TextWrapping="WrapWholeWords" />
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Preview.Adapters}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Preview.HasAdapters}" />
+            <InfoBar
+                Title="{x:Bind vm:Strings.AppAdaptersWarningTitleImport}"
+                IsClosable="False"
+                IsOpen="{x:Bind Preview.HasWarning}"
+                Message="{x:Bind rules:RuleImportPreview.Warning}"
+                Severity="Warning" />
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Preview.SkippedSummary}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Preview.HasSkipped}" />
+            <Expander
+                HorizontalAlignment="Stretch"
+                HorizontalContentAlignment="Stretch"
+                Header="{x:Bind vm:Strings.ImportShowSkipped}"
+                Visibility="{x:Bind Preview.HasSkipped}">
+                <ItemsControl IsTabStop="False" ItemsSource="{x:Bind Preview.SkippedLines}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <TextBlock
+                                Margin="0,2"
+                                Style="{StaticResource CaptionTextBlockStyle}"
+                                Text="{x:Bind}"
+                                TextWrapping="Wrap" />
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </Expander>
+        </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

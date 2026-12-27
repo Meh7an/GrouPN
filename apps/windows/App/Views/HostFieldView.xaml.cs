@@ -22,6 +22,7 @@ public sealed partial class HostFieldView : UserControl
     {
         InitializeComponent();
         SuggestBoxes.Label(HostBox, FieldLabel);
+        SuggestBoxes.CloseDialogOnEscape(HostBox);
     }
 
     public HostField? Field

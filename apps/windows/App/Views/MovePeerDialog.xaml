@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- Move a peer to another address, from a row's menu on Admin, Peers. -->
+<!--
+  Move a peer to another address, from a row's menu on Admin, Peers. It scrolls on its own, as
+  a ContentDialog does not, so large Text sizes cut nothing off.
+-->
 <ContentDialog
     x:Class="GrouPN.Views.MovePeerDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -17,27 +20,29 @@
     PrimaryButtonText="{x:Bind vm:Strings.AdminMoveButton}"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <StackPanel Spacing="12">
-        <TextBlock
-            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            Style="{StaticResource BodyTextBlockStyle}"
-            Text="{x:Bind Row.MoveIntro}"
-            TextWrapping="WrapWholeWords" />
-        <InfoBar x:Name="ErrorBar" IsClosable="False" Severity="Error" />
-        <local:HostFieldView
-            x:Name="HostView"
-            Field="{x:Bind Field}"
-            Label="{x:Bind vm:Strings.AdminAddressLabel}" />
-        <TextBlock
-            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-            Style="{StaticResource CaptionTextBlockStyle}"
-            Text="{x:Bind vm:Strings.AdminSignsNote}"
-            TextWrapping="WrapWholeWords" />
-        <ProgressRing
-            Width="16"
-            Height="16"
-            HorizontalAlignment="Left"
-            IsActive="{x:Bind Peers.IsBusy, Mode=OneWay}"
-            Visibility="{x:Bind Peers.IsBusy, Mode=OneWay}" />
-    </StackPanel>
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Row.MoveIntro}"
+                TextWrapping="WrapWholeWords" />
+            <InfoBar x:Name="ErrorBar" IsClosable="False" Severity="Error" />
+            <local:HostFieldView
+                x:Name="HostView"
+                Field="{x:Bind Field}"
+                Label="{x:Bind vm:Strings.AdminAddressLabel}" />
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind vm:Strings.AdminSignsNote}"
+                TextWrapping="WrapWholeWords" />
+            <ProgressRing
+                Width="16"
+                Height="16"
+                HorizontalAlignment="Left"
+                IsActive="{x:Bind Peers.IsBusy, Mode=OneWay}"
+                Visibility="{x:Bind Peers.IsBusy, Mode=OneWay}" />
+        </StackPanel>
+    </ScrollViewer>
 </ContentDialog>

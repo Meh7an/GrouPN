@@ -2,8 +2,6 @@ using System.ComponentModel;
 using GrouPN.ViewModels.Rules;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
-using Windows.System;
 
 namespace GrouPN.Views;
 
@@ -20,6 +18,7 @@ public sealed partial class AppChooserView : UserControl
     public AppChooserView()
     {
         InitializeComponent();
+        SuggestBoxes.CloseDialogOnEscape(Search);
     }
 
     public AppPicker? Picker
@@ -48,16 +47,6 @@ public sealed partial class AppChooserView : UserControl
     }
 
     public void FocusSearch() => Search.Focus(FocusState.Programmatic);
-
-    /// <summary>The search box keeps Esc for itself, which closes the dialog everywhere else.</summary>
-    private void OnSearchKey(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Key == VirtualKey.Escape && Ancestors.Find<ContentDialog>(this) is { } dialog)
-        {
-            args.Handled = true;
-            dialog.Hide();
-        }
-    }
 
     private static void OnPickerSet(
         DependencyObject owner,

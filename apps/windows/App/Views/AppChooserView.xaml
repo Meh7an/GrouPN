@@ -18,7 +18,6 @@
                 x:Name="Search"
                 Header="{x:Bind vm:Strings.AppSearchLabel}"
                 PlaceholderText="{x:Bind vm:Strings.AppSearchExample}"
-                PreviewKeyDown="OnSearchKey"
                 QueryIcon="Find"
                 Text="{x:Bind Picker.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
             <TextBlock

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8" ?>
-<!-- Add service and Edit, opened from this device's services page. -->
+<!--
+  Add service and Edit, opened from this device's services page. It scrolls on its own, as a
+  ContentDialog does not, so large Text sizes cut nothing off.
+-->
 <ContentDialog
     x:Class="GrouPN.Views.LocalServiceDialog"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -16,66 +19,68 @@
     PrimaryButtonText="{x:Bind Editor.SaveLabel}"
     Style="{StaticResource DefaultContentDialogStyle}">
 
-    <StackPanel Spacing="12">
-        <InfoBar
-            IsClosable="False"
-            IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
-            Message="{x:Bind Editor.SaveError, Mode=OneWay}"
-            Severity="Error" />
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind Editor.HasSaveError, Mode=OneWay}"
+                Message="{x:Bind Editor.SaveError, Mode=OneWay}"
+                Severity="Error" />
 
-        <StackPanel Spacing="4">
-            <TextBox
-                Header="{x:Bind vm:Strings.ServiceNameLabel}"
-                MaxLength="128"
-                PlaceholderText="{x:Bind vm:Strings.ServiceNamePlaceholder}"
-                Text="{x:Bind Editor.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <TextBlock
-                local:Live.Setting="Assertive"
-                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Text="{x:Bind Editor.NameError, Mode=OneWay}"
-                TextWrapping="WrapWholeWords"
-                Visibility="{x:Bind Editor.HasNameError, Mode=OneWay}" />
-        </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBox
+                    Header="{x:Bind vm:Strings.ServiceNameLabel}"
+                    MaxLength="128"
+                    PlaceholderText="{x:Bind vm:Strings.ServiceNamePlaceholder}"
+                    Text="{x:Bind Editor.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock
+                    local:Live.Setting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Editor.NameError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Editor.HasNameError, Mode=OneWay}" />
+            </StackPanel>
 
-        <RadioButtons
-            Header="{x:Bind vm:Strings.ServiceProtocolLabel}"
-            ItemsSource="{x:Bind Editor.TransportNames}"
-            MaxColumns="2"
-            SelectedIndex="{x:Bind Editor.TransportIndex, Mode=TwoWay}" />
-
-        <StackPanel Spacing="4">
-            <TextBox
-                Width="120"
-                HorizontalAlignment="Left"
-                FontFamily="{StaticResource GrouPNAddressFontFamily}"
-                Header="{x:Bind vm:Strings.ServicePortLabel}"
-                InputScope="Number"
-                MaxLength="5"
-                Text="{x:Bind Editor.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-            <TextBlock
-                local:Live.Setting="Assertive"
-                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Text="{x:Bind Editor.PortError, Mode=OneWay}"
-                TextWrapping="WrapWholeWords"
-                Visibility="{x:Bind Editor.HasPortError, Mode=OneWay}" />
-        </StackPanel>
-
-        <StackPanel Spacing="4">
-            <TextBlock
-                Style="{StaticResource BodyStrongTextBlockStyle}"
-                Text="{x:Bind vm:Strings.LevelDialogLabel}" />
-            <TextBlock
-                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                Style="{StaticResource CaptionTextBlockStyle}"
-                Text="{x:Bind vm:Strings.LevelDialogHint}"
-                TextWrapping="WrapWholeWords" />
             <RadioButtons
-                AutomationProperties.HelpText="{x:Bind vm:Strings.LevelDialogHint}"
-                AutomationProperties.Name="{x:Bind vm:Strings.LevelDialogLabel}"
-                ItemsSource="{x:Bind Editor.LevelNames}"
-                SelectedIndex="{x:Bind Editor.LevelIndex, Mode=TwoWay}" />
+                Header="{x:Bind vm:Strings.ServiceProtocolLabel}"
+                ItemsSource="{x:Bind Editor.TransportNames}"
+                MaxColumns="2"
+                SelectedIndex="{x:Bind Editor.TransportIndex, Mode=TwoWay}" />
+
+            <StackPanel Spacing="4">
+                <TextBox
+                    Width="120"
+                    HorizontalAlignment="Left"
+                    FontFamily="{StaticResource GrouPNAddressFontFamily}"
+                    Header="{x:Bind vm:Strings.ServicePortLabel}"
+                    InputScope="Number"
+                    MaxLength="5"
+                    Text="{x:Bind Editor.Port, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBlock
+                    local:Live.Setting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Editor.PortError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Editor.HasPortError, Mode=OneWay}" />
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <TextBlock
+                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.LevelDialogLabel}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.LevelDialogHint}"
+                    TextWrapping="WrapWholeWords" />
+                <RadioButtons
+                    AutomationProperties.HelpText="{x:Bind vm:Strings.LevelDialogHint}"
+                    AutomationProperties.Name="{x:Bind vm:Strings.LevelDialogLabel}"
+                    ItemsSource="{x:Bind Editor.LevelNames}"
+                    SelectedIndex="{x:Bind Editor.LevelIndex, Mode=TwoWay}" />
+            </StackPanel>
         </StackPanel>
-    </StackPanel>
+    </ScrollViewer>
 </ContentDialog>
