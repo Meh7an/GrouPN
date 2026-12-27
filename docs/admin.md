@@ -45,16 +45,20 @@ Admin locks after 15 minutes, and when the profile leaves LAN or Full.
 | Set up, change or remove the CDN fallback | Admin > Server settings | `groupn admin cdn set DOMAIN --port P [--edge HOST]`, `groupn admin cdn off` |
 | Read the audit log | Admin > Audit log | `groupn admin unlock`, then `groupn admin audit [--limit N]` |
 
+With several hubs, all of this is about the selected one, and it must accept your key. The app names it
+in the title, as in "Admin for home". To change another hub, select it first (`groupn profiles select HUB`).
+
 Peer names are one lowercase DNS label, such as `laptop-02`. Addresses are host numbers 2 to 254
-on `10.66.0.0/24`. Only computers may publish subnets, and a subnet may not overlap the overlay.
+in the hub's network, such as `10.66.0.0/24`. Only computers may publish subnets, and a subnet may not overlap the overlay.
 A revoked peer's keys cannot be restored; it needs a new bundle.
 
 A peer can have up to 8 more names, set by hand, and is
 [reached by them](usage.md#reaching-a-peer-by-its-name) as by its own. A name belongs to one peer of
 the hub: one that a peer has, as its own or set by hand, is refused for any other, also for a new
 peer. Revoking a peer frees its names. `localhost`, `wpad` and `isatap` are refused, since programs
-look them up by themselves. The hub needs a `groupn-server` that knows such names; the app and
-`groupn` say so when it is older. The other devices learn a change within a minute or so.
+look them up by themselves. The hub needs a `groupn-server` newer than 0.3.4; the app and `groupn` say so
+when it is older. The other devices learn a change within a minute or so. Read
+[Going back](runbook.md#going-back) before you put such a hub back to an older version.
 
 In the app, **Names…** lists the names a peer has besides its own. Add and remove as many as you
 like, then choose **Save names**: the key signs once for all of them. When another peer got one of the
@@ -79,10 +83,14 @@ runs sing-box and wgframe instead of `groupn-hub` until it is switched (below). 
 open to the internet, plus the CDN origin port to Cloudflare's addresses when the CDN fallback
 is on.
 
+This page writes the defaults: `wg0`, `10.66.0.1` and port 443. A hub set up over SSH has a network of
+its own, `10.67.0.0/24` or a later one, and its interface may be `groupn0` and its port another one
+([new-hub.md](new-hub.md#when-something-else-runs-there)).
+
 ### The companion
 
-The server package installs it with its unit, and `groupn-server init` sets it up on a new hub
-([new-hub.md](new-hub.md)). On a hub taken over by hand, install the binary as
+The server package installs it with its unit, and `groupn hub setup` or `groupn-server init` sets it up on
+a new hub ([new-hub.md](new-hub.md)). On a hub taken over by hand, install the binary as
 `/usr/local/bin/groupn-server` and the unit from
 [server/dist/groupn-server.service](../server/dist/groupn-server.service), then:
 
@@ -119,8 +127,8 @@ sudo systemctl enable --now cdn-firewall.service
 Two devices on the same LAN talk directly instead of through the hub while both have **Use the local
 network between devices** on, in the app's settings or with `groupn lan-direct on`. It is on by
 default, except on a Linux device that updated from 0.3.1 or older, where it stays off until its user
-turns it on, because of the firewall rules named below. The hub names such devices to each other by
-default. To keep all traffic between devices on the hub, turn that off:
+turns it on, because of the firewall rules named below. The hub needs 0.3.2 or later, and names such
+devices to each other by default. To keep all traffic between devices on the hub, turn that off:
 
 ```sh
 sudo groupn-server lan-direct off
@@ -149,8 +157,7 @@ On the devices themselves, while this is on:
 
 ### Taking over a hub
 
-A new hub is set up from the server package with `groupn-server init`
-([new-hub.md](new-hub.md)). The companion also takes over a hub made by the earlier generator
+A new hub is set up as [new-hub.md](new-hub.md) shows. The companion also takes over a hub made by the earlier generator
 that already runs the sing-box layout, once, into an empty database:
 
 ```sh

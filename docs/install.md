@@ -141,6 +141,7 @@ Full details: [packaging/linux/README.md](../packaging/linux/README.md).
 
 The hub runs Linux with WireGuard and two GrouPN binaries: `groupn-server`, the companion, and
 `groupn-hub`, the server devices connect to. Both are static builds for x86_64 and arm64, and
-the server package installs them. [new-hub.md](new-hub.md) sets up a new hub; hubs made earlier
+the server package installs them. [new-hub.md](new-hub.md) sets up a new hub, most easily over SSH from your
+own computer, without downloading anything by hand; hubs made earlier
 that still run sing-box and `wgframe` switch with `groupn-server switch --to hub`
 ([admin.md](admin.md)).

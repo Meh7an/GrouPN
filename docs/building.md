@@ -14,6 +14,17 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+Before a push, run the tests of what you changed and of everything that depends on it:
+
+```sh
+sh scripts/test-changed.sh --list   # what it would run
+sh scripts/test-changed.sh
+```
+
+It compares with where your branch left `origin/main`, uncommitted files included, and adds the Swift,
+C# and Android tests when their folders or the agent API changed. It names what it could not run because a
+tool is missing. It runs no clippy, and nothing for another system than yours; CI does both.
+
 Formatting uses options that are still nightly-only, so it runs on a dated nightly. The date is
 `FMT_TOOLCHAIN` in `.github/workflows/ci.yml`:
 

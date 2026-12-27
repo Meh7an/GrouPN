@@ -32,7 +32,8 @@ Hub
 
 ## The path a packet takes
 
-WireGuard carries the private LAN, `10.66.0.0/24`. On a computer, WireGuard sends its UDP to
+WireGuard carries the private LAN, `10.66.0.0/24` on this page; each hub has a network of its own
+([new-hub.md](new-hub.md#what-you-need)). On a computer, WireGuard sends its UDP to
 the agent's wgframe client on `127.0.0.1:51821`. wgframe puts each packet on one TCP stream,
 prefixed with its length, and the agent's transport carries that stream to the hub inside a
 VLESS connection over REALITY with Vision, on TCP 443. The TLS ClientHello has the same shape
@@ -251,6 +252,24 @@ The companion owns the hub's state. It renders WireGuard's `wg0.conf`, `groupn-h
 which keeps the other tunnels up. It reloads `groupn-hub` with `SIGHUP` only when its config or
 the CDN certificate changed; a reload keeps live connections and closes only those of removed
 peers.
+
+### Setting up a hub over SSH
+
+`groupn hub setup` runs on the admin's computer and uses the system's `ssh`; it needs no agent
+([new-hub.md](new-hub.md#over-ssh-from-your-own-computer)).
+
+1. **Survey.** A POSIX `sh` script goes to the server on standard input, so nothing is installed. It
+   prints records, which the computer turns into a report. It uses no root and changes nothing.
+2. **Plan.** The computer makes the plan from the report alone, or refuses with the reason. It fetches the
+   release's `SHA256SUMS` and checks the signature with the release key built into `groupn`.
+3. **Apply.** The server downloads the files into a private folder and checks them against those sums as
+   the SSH user. Then one `sudo` runs the new `groupn-server setup` with the plan. It backs up first, and
+   any failure restores the backup. Files that a run added are moved into the backup's folder, not deleted.
+4. **Check.** The computer dials the hub over REALITY as one of its devices would.
+
+Where nginx holds port 443, its `stream` module reads the site name of each connection. The name REALITY
+borrows goes to the hub on a loopback port, every other name to the sites on another, with the PROXY
+protocol carrying the visitor's address.
 
 ### Devices on one LAN
 

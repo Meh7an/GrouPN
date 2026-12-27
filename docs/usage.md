@@ -11,6 +11,9 @@ bundle made for a phone is refused here; it belongs in GrouPN on an Android phon
 On Windows the app lives in the notification area, on macOS in the menu bar, and on Linux in the
 tray where the desktop has one. Every tray action is also in the main window.
 
+These pages write buttons and menus as the Windows app does. The macOS and Linux apps start most words
+with a capital letter, as in **Import Bundle**.
+
 ## Connecting
 
 The main window shows whether GrouPN is connected, with which profile and exit route, and since
@@ -33,7 +36,7 @@ adapter refine what the profile does: see [routing.md](routing.md).
 A device can join more than one hub. **More**, **Hubs** lists them, on Android too
 ([android.md](android.md#several-hubs)).
 
-- **Add Hub…** takes a bundle from another hub's admin. The review says whether it adds a hub or
+- **Add hub…** takes a bundle from another hub's admin. The review says whether it adds a hub or
   replaces the keys and address of one you have.
 - **The selected hub** sets the profile, the exit route and the services you see. Pick another one
   on the page or in the tray. **Peers** lists the devices of every connected hub.
@@ -81,7 +84,9 @@ connected hubs then.
 A peer answers to the name **Peers** shows for it, wherever you would type its address:
 `ssh royalmac`, `http://nas:8080` or `\\nas\files`. This device's own name works too. The admin sets
 the names on the hub, and can give a peer more names than its own
-([admin.md](admin.md#what-an-admin-can-do)); there is nothing to set up here.
+([admin.md](admin.md#what-an-admin-can-do)); there is nothing to set up here. This needs a GrouPN newer than
+0.3.4 on the device. The hub needs nothing for a peer's own name, and a version newer than 0.3.4 for
+names set by hand.
 
 | Name | Leads to |
 | --- | --- |
@@ -128,7 +133,7 @@ shows addresses only.
 Devices on the same network reach each other without the hub, which is faster; the traffic stays
 encrypted. A peer reached that way says **Local network** after **Online**, and its page shows it
 under **Path**. When the network between the two goes away, their traffic goes through the hub again
-within seconds.
+within seconds. Both devices and the hub need 0.3.2 or later.
 
 **Settings**, **Local network** (**Preferences** on Linux) turns this off for all hubs. Traffic between
 the devices can then pause for a few seconds. The same place says why it is not used: a hub that has it
@@ -138,8 +143,8 @@ Linux device that updated from 0.3.1 or older. There, look at your firewall rule
 
 ## My address and my services
 
-**Change address** moves this device to another free address on `10.66.0.0/24`. The tunnel
-restarts on the new address.
+**Change my address…**, in the menu beside the address on **Status**, moves this device to another free
+address of the selected hub's network, such as `10.66.0.0/24`. The tunnel restarts on the new address.
 
 **This device's services** lists the services this device offers. Add one with its protocol, port,
 name and the access peers get, and choose whether the other peers see it (announced) or not
@@ -190,7 +195,7 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn services add tcp/445=Files[@full] [--hidden]` | Adds a service on this device, with the level peers get |
 | `groupn services remove\|announce\|hide tcp/445` | Removes, shows or hides a service |
 | `groupn address free` | The free host numbers |
-| `groupn address request N [--yes]` | Moves this device to `10.66.0.N` |
+| `groupn address request N [--yes]` | Moves this device to host number N of the hub's network, as in `10.66.0.N` |
 | `groupn rules list` | Both rule lists; an application rule says how far this device enforces it |
 | `groupn rules add always\|never VALUE [--exact] [--via HUB]` | Adds a rule; `app:PATH` adds an application, `tcp/443` ports; `--via` sends an always rule through one hub |
 | `groupn rules update RULE [--to VALUE] [--list L] [--exact] [--via HUB\|--via-selected]` | Changes a rule's value, list or hub |
@@ -209,6 +214,10 @@ on Windows, or membership in the `groupn` group (`_groupn` on macOS).
 | `groupn update [on\|off\|check]` | How automatic updates stand; turns them on or off; checks now |
 | `groupn diagnostics [--out FILE]` | Saves a diagnostics report; `-` prints it |
 | `groupn admin ...` | Admin actions; see [admin.md](admin.md) |
+| `groupn hub survey HOST` | Looks at a server over SSH and changes nothing; see [new-hub.md](new-hub.md#look-first) |
+| `groupn hub setup HOST` | Sets up a hub on a server over SSH, or upgrades one; see [new-hub.md](new-hub.md#set-it-up) and [runbook.md](runbook.md#upgrading-the-hub) |
+
+The `hub` commands use your own `ssh` and need neither the agent nor these rights.
 
 `--endpoint` points `groupn` at another agent pipe or socket. `groupn help <command>` describes
 each command.

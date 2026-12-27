@@ -29,8 +29,13 @@ they offer, and decide which sites should always or never go through the VPN.
   WebSocket through Cloudflare) when the hub has one set up.
 - **Several hubs.** Join up to 8 hubs and stay connected to them at once. One is selected and
   sets the profile; the others keep their own LANs reachable.
+- **A hub in one command.** `groupn hub setup` looks at a server over SSH, shows its plan, and sets up a
+  hub or upgrades one, also beside websites that already run there. A failed step undoes everything.
 - **Peers and services.** Every device with its presence, address and published subnets, and
   the services each one announces, with ports and a reachability check.
+- **Names.** Reach a device by its name, as in `ssh nas`, or by a name your admin gives it.
+- **The local network.** Two devices on the same network reach each other without the hub, still
+  encrypted, and go back to the hub by themselves.
 - **My address and my services.** Move this device to another free address, and choose which
   of its services the other peers see.
 - **Routing rules.** Two lists, *always via VPN* and *never via VPN*, of domains, addresses,
@@ -39,7 +44,8 @@ they offer, and decide which sites should always or never go through the VPN.
 - **Service levels.** A peer's service can stay reachable in the Internet profile, or even while
   GrouPN is off, while the rest of the network follows the profile.
 - **Network adapters.** Choose which adapter carries the VPN, prefer one over another, or never
-  use one; the tunnel fails over to the next adapter and comes back by priority.
+  use one; the tunnel fails over to the next adapter and comes back by priority. One application can
+  prefer adapters of its own.
 - **Updates that keep the connection.** Devices install new, signed releases by themselves, and
   an upgrade hands the tunnel over, so SSH and RDP sessions over the VPN stay up. A failed
   upgrade puts the previous version back.
@@ -79,8 +85,8 @@ addresses and services, and answers the agents over the private network.
 | Android | Android 10 or later, 64-bit ARM ([docs/android.md](docs/android.md)) | APK |
 | iOS | The sing-box app, with a profile from your admin | No GrouPN app |
 
-The hub is a Linux server (x86_64 or arm64) with WireGuard and GrouPN's server package (`.deb`,
-`.rpm`); [docs/new-hub.md](docs/new-hub.md) sets one up.
+The hub is a Linux server (x86_64 or arm64) with WireGuard and GrouPN's server programs, from a package
+(`.deb`, `.rpm`) or, on Arch Linux, from a tarball. [docs/new-hub.md](docs/new-hub.md) sets one up.
 
 ## Install
 
@@ -110,7 +116,7 @@ recovery.
 ## Project status
 
 GrouPN is at version 0.3. Everything listed under Features is built and tested in the three
-desktop apps. Not yet:
+desktop apps. Names and adapters for one application come with the first release after 0.3.4. Not yet:
 
 - Exact application rules on Windows and macOS: they are best-effort there, and the apps say so.
   Exact ones need a signed driver on Windows and a network extension on macOS.
@@ -151,6 +157,7 @@ work on the apps without a tunnel.
 | `proto/`, `contract/` | The app-to-agent gRPC contract, and its Rust side |
 | `apps/` | The Windows, macOS, Linux and Android apps |
 | `packaging/` | The MSI, pkg, deb and rpm builds, the notices, and the release's version and signing files |
+| `scripts/` | The tests to run before a push |
 | `fake-agent/` | A scripted stand-in for the agent, for app development and UI tests |
 | `vendor/` | rustls with REALITY and ClientHello hooks, and smoltcp with one fix |
 | `spikes/` | Early research prototypes, kept for their notes and measurements |

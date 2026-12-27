@@ -71,8 +71,8 @@ On a device with several hubs, a level is for every hub unless you name one:
 `groupn services level PEER tcp/22 full --via work` acts while `work` is the selected hub, and
 comes before a level set without `--via`. The two are kept apart, so `default --via work` clears
 only that one. A level for a hub that is not selected is taken as you type it, since its services
-are not known then. In the macOS and Linux apps, a service's menu has **Only While work Is
-Selected**: ticking it moves the level to that hub, and unticking it moves it back to every hub.
+are not known then. In the apps, a service's menu has **Only while work is selected**: ticking it moves
+the level to that hub, and unticking it moves it back to every hub.
 
 ## Domain and address rules
 
@@ -536,7 +536,8 @@ How the agent follows the adapters:
 
 An application can prefer adapters of its own: Ethernet carries everything, say, but one program
 uses Wi-Fi while Wi-Fi is up. It lists one to four adapters, tried in that order; while none of
-them works, the application follows the device's own order, like everything else.
+them works, the application follows the device's own order, like everything else. This needs a GrouPN
+newer than 0.3.4 on the device, and nothing on the hub.
 
 **In the app:** **Network adapters** has a second part, **Adapters for apps**. **Add app…** asks
 for the application, then for its adapters, which are put in order with the buttons on each row

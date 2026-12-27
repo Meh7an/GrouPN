@@ -84,6 +84,20 @@ Changes to anyone else, or to the hub, need an admin signature:
   everyone.
 - The hub writes every admin action to an audit log, including actions by keys removed later.
 
+## Setting up a hub over SSH
+
+`groupn hub setup` has only the rights that your own `ssh` and `sudo` give it, and stores no password.
+
+- The survey before it uses no root. It reads the server's configuration, and the report stays on your
+  computer. `--json` and `--raw` can hold names of sites and users: look before you share them.
+- Your computer checks the release's signature with the key built into `groupn`, and the server checks each
+  file against the signed sums before `sudo` runs anything from it.
+- A new hub's bundles come to your computer over SSH, into a folder only you can read (on Windows, with
+  the rights of the folder you choose). They hold the devices' private keys. A copy stays in the backup
+  folder on the server, readable by root.
+- The record in `/etc/groupn/setup.json` holds no secrets. The backups in `/var/backups/groupn/` hold every
+  key of the hub, and only root can read them.
+
 ## Secrets
 
 - **On the device:** `agent.json` holds the device's WireGuard key and VLESS ID, and with several

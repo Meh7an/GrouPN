@@ -222,6 +222,7 @@ Approved in v0.3 M3.5a, built in M3.5b.
 - Presence of a row: Online when any address is, else Unknown when any is, else the latest "Last seen". "Local network" is about the first address.
 - A peer's page: one entry per address with "On home", the address, its presence and path, and Copy. A different name shows as "On office, as work-phone". A published subnet names its hub.
 - Services stay with the selected hub: "Services on home". For a device that isn't on it: "Services show for the selected hub, home."
+- Android, when the selected hub's companion doesn't answer: "home can't be reached. Its services show once it answers." On Services and on a peer's page (v0.3 M6.1).
 - Search finds every name, address and hub.
 - Tray: one line per device, "nas-04 · Online · Local network · 10.66.0.24 on home".
 
@@ -634,6 +635,10 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
 - Peers of every hub, checked 2026-12-25: 31 color pairs pass. A row's accessible name says each address with its hub ("nas-04, Node, Online, 10.66.0.24 on home, 10.67.0.24 on office"), and each Copy button names its address and hub. A hub that stops answering is announced once, as on Status.
 - Adapters for apps, checked 2026-12-26: 36 color pairs pass. An app's row reads as "Firefox, prefers Wi-Fi, then Ethernet 2, uses Wi-Fi now". The buttons name the adapter ("Move Wi-Fi up"), and a move is announced as "Wi-Fi: 1st of 2"; the focus stays on the row that moved. A change of the adapter in use is not announced, since it can happen often. A failed save is.
 - Peer names, checked 2026-12-27: 43 color pairs pass. A row's accessible name has the other names after the device's own ("nas-04, Also bank, files, Node, Online, …"). Copy buttons name what they copy ("Copy bank"), and Remove buttons what they remove. In the editor the focus stays in the field after Add, and a screen reader hears "cloud added, 3 of 8"; after Remove it goes to the next name's button, else to the field; after the dialog, back to the peer's menu. Enter in the field adds the name. Errors are announced and belong to their field or name.
+- Large text, checked in the apps 2026-12-27 (v0.3 M6.1), at 200 %: Windows, Linux and Android. macOS was not checked.
+  - Every page scrolls, and Tab brings each control into view. On Windows every dialog scrolls too, and Esc closes it from any field.
+  - Linux: with large text in a narrow window the addresses of a peer stand under its name, as the buttons of a hub do. The hero, its label and the rule tags are sized in points, so they grow with the text. A dialog's main button shortens its label before it widens the dialog.
+  - Left as it is: on Windows a rule's detail line is cut after two lines, and "Reachable" on Services touches the edge of its half; on Android a word breaks beside "Add a service".
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
