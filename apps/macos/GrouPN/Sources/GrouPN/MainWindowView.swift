@@ -110,6 +110,8 @@ struct MainWindowView: View {
         }
     }
 
+    /// Each button has its name twice: with macOS 26's look a toolbar drops the label's text, and
+    /// VoiceOver then finds only the tooltip.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if shell.isBackVisible {
             ToolbarItem(placement: .navigation) {
@@ -119,6 +121,7 @@ struct MainWindowView: View {
                     Label(Strings.back, systemImage: "chevron.backward")
                 }
                 .help(Strings.back)
+                .accessibilityLabel(Strings.back)
                 .keyboardShortcut(.cancelAction)
             }
         }
@@ -130,6 +133,7 @@ struct MainWindowView: View {
                     Label(Strings.addHub, systemImage: "plus")
                 }
                 .help(Strings.addHub)
+                .accessibilityLabel(Strings.addHub)
                 .disabled(!shell.hubs.canAdd)
             }
         }
@@ -158,6 +162,7 @@ struct MainWindowView: View {
                 }
                 .menuIndicator(.hidden)
                 .help(Strings.more)
+                .accessibilityLabel(Strings.more)
             }
         }
     }
