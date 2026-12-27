@@ -110,6 +110,17 @@ What each system does with a short name:
 A program that does its own DNS, such as a browser with secure DNS set to one provider, may not ask
 the system and then finds no peer.
 
+On Windows, macOS and Linux the app shows the names that work now:
+
+- **Peers** has the names set by hand under each device, and finds a device by any of them.
+- A peer's page lists all its names under **Names**, each with a **Copy**. A short name that leads to
+  another device shows as the full name instead, with the reason.
+- **Copy peer name** in the tray or menu bar menu copies the name of a peer, and **Copy my name** in
+  the menu on **Status** the name others reach this device by.
+
+Where only names with `.groupn.internal` work, the app shows and copies those. Where none works, it
+shows addresses only.
+
 `groupn names` lists every device's names with the address they lead to, and marks those set by hand.
 
 ## Local network

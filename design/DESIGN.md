@@ -577,12 +577,13 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - List: "Also bank, files"; "Also cache, docs, 6 more"
   - Names part: "Names" / "Use them wherever you would type the address."; with several addresses also "They lead to 10.66.0.24."
   - Under a name: "Its own name"; "Its name on office"; "Set by hand"; "Its full name. The short one leads to desk-01 on home" (a peer of another name there: "leads to another device on home")
-  - macOS: "Copy Name", "Copy Full Name"; "If this Mac's network or another VPN also has a device called nas-04, the short name leads there. The full name always leads here."
+  - macOS: "Copy Name", "Copy Full Name"; "If this Mac's network or another VPN also has a device called nas-04, the short name leads there. The full name always leads here." It names the first short name in the list, and isn't there when only full names show
   - Linux: "Names don't work on this device yet" / "They need the systemd-resolved package. Until it is installed, use the address."
   - Android: "Names don't work on this phone now" / "Private DNS is set to one provider, so Android doesn't ask GrouPN for names. Set it to Automatic, or use the address." / "Open network settings"
   - Tray: "Copy peer name"; Status: "Copy my name (laptop-07)"; toast: "Name copied"
   - Editor: "Names…"; "Names of nas-04" / "Peers on home reach nas-04 by these names too. Its own name stays."; "Another name", "3 of 8", "Lowercase letters, digits and hyphens."; "nas-04 has only its own name."; "Save names"; "Saving. Your key may ask you to confirm."
-  - Refused: "photos is used by desk-01. Pick another name." (who has it isn't known: "photos is taken. Pick another name."); "Programs look up wpad by themselves, so no peer can have this name."; "nas-04 already has the name bank."; "cloud is used by build-02 now. Remove it here to save the others."
+  - Refused: "photos is used by desk-01. Pick another name." (who has it isn't known: "photos is taken. Pick another name."); "Programs look up wpad by themselves, so no peer can have this name."; "nas-04 already has the name bank."; "cloud is used by build-02 now. Remove it here to save the others."; a peer's own name: "desk-01 is already a peer. Pick another name.", "cloud is a peer now. Remove it here to save the others."
+  - After saving: "Changed the names of nas-04"
   - Limit: "A peer can have 8 more names at most. Remove one to add another."
   - Old hub: "home needs a newer version to give peers more names."
   - Revoke: "Its names bank and files become free."; one name: "Its name bank becomes free."

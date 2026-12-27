@@ -40,7 +40,7 @@ Admin locks after 15 minutes, and when the profile leaves LAN or Full.
 | Export a peer's bundle: a node's or a GrouPN phone's `.groupn` file, or a sing-box phone's profiles | Admin > Bundles | `groupn admin bundle NAME [--out DIR]` |
 | Show a GrouPN phone's bundle as a code for its app to scan, saving nothing | Admin > Bundles, Show Code | `groupn admin bundle NAME --qr` |
 | Replace the services a peer announces | Admin > Services | `groupn admin services NAME tcp/22=SSH@internet ...` (no `@` is the LAN level) |
-| Replace the names a peer has besides its own | Command line only | `groupn admin names NAME bank files ...` (none removes them all) |
+| Change the names a peer has besides its own | Admin > Peers, **Names…** in the peer's menu (Windows, macOS and Linux) | `groupn admin names NAME bank files ...`, the whole list (none removes them all) |
 | Change the site REALITY presents | Admin > Server settings | `groupn admin sni DOMAIN` |
 | Set up, change or remove the CDN fallback | Admin > Server settings | `groupn admin cdn set DOMAIN --port P [--edge HOST]`, `groupn admin cdn off` |
 | Read the audit log | Admin > Audit log | `groupn admin unlock`, then `groupn admin audit [--limit N]` |
@@ -53,8 +53,12 @@ A peer can have up to 8 more names, set by hand, and is
 [reached by them](usage.md#reaching-a-peer-by-its-name) as by its own. A name belongs to one peer of
 the hub: one that a peer has, as its own or set by hand, is refused for any other, also for a new
 peer. Revoking a peer frees its names. `localhost`, `wpad` and `isatap` are refused, since programs
-look them up by themselves. The hub needs a `groupn-server` that knows such names; `groupn` says so
-when it is older. The other devices learn a change within a minute or so.
+look them up by themselves. The hub needs a `groupn-server` that knows such names; the app and
+`groupn` say so when it is older. The other devices learn a change within a minute or so.
+
+In the app, **Names…** lists the names a peer has besides its own. Add and remove as many as you
+like, then choose **Save names**: the key signs once for all of them. When another peer got one of the
+names meanwhile, nothing is saved; remove that name in the list and save the others.
 
 The audit log keeps every change, those of names too. GrouPN up to 0.3.4 cannot read these, so the
 hub leaves them out of the log it shows such a device.
