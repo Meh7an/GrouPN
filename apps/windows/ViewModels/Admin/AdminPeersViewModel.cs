@@ -31,7 +31,40 @@ public sealed record AdminPeerRow(
 
     public string RevokeTitle => Names.Format(Strings.AdminRevokeTitle, Name);
 
-    public string RevokeBody => Names.Format(Strings.AdminRevokeBody, Name);
+    /// <summary>The names an admin gave it besides its own, in their order.</summary>
+    public IReadOnlyList<string> PeerNames { get; init; } = [];
+
+    /// <summary>The hub takes such names, so the row's menu has Names….</summary>
+    public bool CanName { get; init; }
+
+    /// <summary>
+    /// "Also bank, files", the row's last line; empty for a peer with its own name only.
+    /// </summary>
+    public string Also => Lan.PeerNames.AlsoLine(PeerNames);
+
+    public bool HasAlso => PeerNames.Count > 0;
+
+    /// <summary>Whether the peer has a name, as its own or by hand.</summary>
+    internal bool Has(string name) => Name == name || PeerNames.Contains(name);
+
+    /// <summary>
+    /// The confirmation's text, with what happens to the names the peer was given: all of them up
+    /// to three, else how many.
+    /// </summary>
+    public string RevokeBody
+    {
+        get
+        {
+            var body = Names.Format(Strings.AdminRevokeBody, Name);
+            return PeerNames.Count switch
+            {
+                0 => body,
+                1 => $"{body} {Names.Format(Strings.AdminRevokeNameOne, PeerNames[0])}",
+                <= 3 => $"{body} {Names.Format(Strings.AdminRevokeNames, Names.Join(PeerNames))}",
+                var count => $"{body} {Names.Format(Strings.AdminRevokeNamesMany, count)}",
+            };
+        }
+    }
 
     public string RevokeButton => Names.Format(Strings.AdminRevokeButton, Name);
 
@@ -41,7 +74,7 @@ public sealed record AdminPeerRow(
 
     public string AccessibleName => Names.Format(
         Strings.AdminPeerRowName,
-        Name,
+        HasAlso ? string.Join(Strings.NameSeparator, Name, Also) : Name,
         KindLabel,
         Detail);
 }
@@ -120,9 +153,33 @@ public sealed partial class AdminPeersViewModel : ObservableObject
                 && IPNetwork.TryParse($"{address[..dot]}.0/24", out var own) ? own
             : DefaultOverlay;
 
+    /// <summary>The selected hub's name.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(OldHubNote))]
+    internal partial string? Hub { get; set; }
+
+    /// <summary>
+    /// Whether the hub takes names set by hand; an older one does not. Null before its peers were
+    /// read.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanNamePeers), nameof(OldHubNote))]
+    internal partial bool? TakesNames { get; private set; }
+
+    /// <summary>Whether a peer's menu has Names….</summary>
+    public bool CanNamePeers => TakesNames == true;
+
+    /// <summary>
+    /// The line under the peers for a hub from before names set by hand; empty for one that takes
+    /// them.
+    /// </summary>
+    public string OldHubNote =>
+        TakesNames == false && Hub is { } hub ? Names.Format(Strings.AdminNamesOldHub, hub) : "";
+
     /// <summary>Another hub was selected: forgets the peers of the one before.</summary>
     internal void Reset()
     {
+        TakesNames = null;
         Rows = [];
         Added = null;
         Notice = null;
@@ -146,9 +203,9 @@ public sealed partial class AdminPeersViewModel : ObservableObject
                 Error = Names.For(error);
                 return;
             }
+            TakesNames = response.Peers.TakesManualNames;
             Rows = [.. response.Peers.Peers
-                .Select(status => status.Peer)
-                .OrderBy(peer => peer.Host?.Number ?? 0)
+                .OrderBy(status => status.Peer.Host?.Number ?? 0)
                 .Select(ToRow)];
             Error = null;
         }
@@ -239,6 +296,48 @@ public sealed partial class AdminPeersViewModel : ObservableObject
         }
         Notice = Names.Format(Strings.AdminMoved, row.Name, field.Prefix + host);
         return true;
+    }
+
+    /// <summary>The Names dialog of a peer; null where the hub takes none.</summary>
+    public PeerNamesForm? NewNamesForm(AdminPeerRow row) =>
+        CanNamePeers && Hub is { } hub ? new PeerNamesForm(row, hub, Rows) : null;
+
+    /// <summary>
+    /// Reads the hub's list again for the dialog, so it starts from what the hub has now.
+    /// </summary>
+    public async Task PrepareAsync(PeerNamesForm form)
+    {
+        await LoadAsync();
+        form.FinishRead(Rows, Error);
+    }
+
+    /// <summary>
+    /// Signs the peer's whole list of names once, a typed one included. Returns true once saved. A
+    /// name another peer took meanwhile is marked in the list; any other refusal shows above it.
+    /// </summary>
+    public async Task<bool> SaveNamesAsync(PeerNamesForm form)
+    {
+        if (IsBusy || form.BeginSave() is not { } action)
+        {
+            return false;
+        }
+        var result = await RunAsync(action);
+        if (result.Succeeded)
+        {
+            form.FinishSave();
+            Notice = Names.Format(Strings.AuditNamesChanged, form.Peer);
+            return true;
+        }
+        if (result.Refusal?.NameTaken is { } taken && form.Refuse(taken.Name))
+        {
+            await LoadAsync();
+            form.FinishRead(Rows, Error);
+        }
+        else
+        {
+            form.Fail(result.Error);
+        }
+        return false;
     }
 
     /// <summary>Revokes a peer, once the user confirmed it.</summary>
@@ -355,7 +454,7 @@ public sealed partial class AdminPeersViewModel : ObservableObject
         }
     }
 
-    private static void ShowOn(AddPeerForm form, AdminResult result)
+    private void ShowOn(AddPeerForm form, AdminResult result)
     {
         switch (result.Refusal?.CodeCase)
         {
@@ -363,7 +462,9 @@ public sealed partial class AdminPeersViewModel : ObservableObject
                 form.Host.Error = result.Error;
                 break;
             case ApiError.CodeOneofCase.NameTaken:
-                form.ShowNameError(result.Error);
+                var taken = result.Refusal.NameTaken.Name;
+                var owner = Rows.FirstOrDefault(row => row.Has(taken))?.Name;
+                form.ShowNameError(owner is null ? result.Error : Names.Used(taken, owner));
                 break;
             default:
                 form.Error = result.Error;
@@ -371,13 +472,17 @@ public sealed partial class AdminPeersViewModel : ObservableObject
         }
     }
 
-    private static AdminPeerRow ToRow(Peer peer) =>
+    private AdminPeerRow ToRow(PeerStatus status) =>
         new(
-            peer.Name,
-            peer.Kind,
-            peer.Host is { } host ? Names.For(host) : "",
-            string.Join(", ", peer.Subnets),
-            peer.GroupnApp);
+            status.Peer.Name,
+            status.Peer.Kind,
+            status.Peer.Host is { } host ? Names.For(host) : "",
+            string.Join(", ", status.Peer.Subnets),
+            status.Peer.GroupnApp)
+        {
+            PeerNames = [.. status.ManualNames],
+            CanName = CanNamePeers,
+        };
 }
 
 /// <summary>

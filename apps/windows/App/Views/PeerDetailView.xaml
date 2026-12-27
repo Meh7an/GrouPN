@@ -182,6 +182,66 @@
                     </StackPanel>
                 </Border>
 
+                <StackPanel
+                    Spacing="8"
+                    Visibility="{x:Bind Shell.Lan.Detail.HasNames, Mode=OneWay}">
+                    <StackPanel Spacing="2">
+                        <TextBlock
+                            AutomationProperties.HeadingLevel="Level2"
+                            Style="{StaticResource BodyStrongTextBlockStyle}"
+                            Text="{x:Bind vm:Strings.PeerNames}" />
+                        <TextBlock
+                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                            Style="{StaticResource CaptionTextBlockStyle}"
+                            Text="{x:Bind Shell.Lan.Detail.NamesIntro, Mode=OneWay}"
+                            TextWrapping="WrapWholeWords" />
+                    </StackPanel>
+                    <Border Style="{StaticResource GrouPNCardStyle}">
+                        <ItemsControl
+                            AutomationProperties.Name="{x:Bind vm:Strings.PeerNames}"
+                            IsTabStop="False"
+                            ItemsSource="{x:Bind Shell.Lan.Detail.PeerNames, Mode=OneWay}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="lan:PeerNameRow">
+                                    <StackPanel>
+                                        <Rectangle
+                                            Height="1"
+                                            Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                            Visibility="{x:Bind local:LanFormat.Unless(IsFirst)}" />
+                                        <Grid
+                                            MinHeight="52"
+                                            Padding="0,6"
+                                            ColumnSpacing="12">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock
+                                                    Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                    Text="{x:Bind Name}"
+                                                    TextWrapping="Wrap" />
+                                                <TextBlock
+                                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                    Style="{StaticResource CaptionTextBlockStyle}"
+                                                    Text="{x:Bind Note}"
+                                                    TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <Button
+                                                Grid.Column="1"
+                                                VerticalAlignment="Center"
+                                                AutomationProperties.Name="{x:Bind CopyName}"
+                                                Click="OnCopyName"
+                                                Content="{x:Bind vm:Strings.ActionCopy}"
+                                                Tag="{x:Bind Name}" />
+                                        </Grid>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </Border>
+                </StackPanel>
+
                 <ItemsControl
                     IsTabStop="False"
                     ItemsSource="{x:Bind Shell.Lan.Detail.Subnets, Mode=OneWay}"

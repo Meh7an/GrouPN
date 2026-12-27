@@ -131,7 +131,7 @@
                                 </Grid.ColumnDefinitions>
                                 <Grid Width="10" Height="10" VerticalAlignment="Center">
                                     <Ellipse
-                                        Fill="{ThemeResource SystemFillColorSuccessBrush}"
+                                        Fill="{ThemeResource GrouPNTunnelFillBrush}"
                                         Visibility="{x:Bind IsOnline}" />
                                     <Ellipse
                                         Stroke="{ThemeResource TextFillColorSecondaryBrush}"
@@ -153,6 +153,11 @@
                                         Style="{StaticResource CaptionTextBlockStyle}"
                                         Text="{x:Bind Line}"
                                         TextWrapping="WrapWholeWords" />
+                                    <TextBlock
+                                        Style="{StaticResource CaptionTextBlockStyle}"
+                                        Text="{x:Bind Also}"
+                                        TextWrapping="Wrap"
+                                        Visibility="{x:Bind HasAlso}" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                     <ItemsControl

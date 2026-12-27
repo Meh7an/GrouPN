@@ -184,6 +184,10 @@
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
                                     <MenuFlyoutItem
+                                        Click="OnCopyNameClick"
+                                        Text="{x:Bind local:StatusView.CopyNameLabel(Lan.OwnName), Mode=OneWay}"
+                                        Visibility="{x:Bind local:LanFormat.IfText(Lan.OwnName), Mode=OneWay, FallbackValue=Collapsed}" />
+                                    <MenuFlyoutItem
                                         Click="OnChangeAddressClick"
                                         IsEnabled="{x:Bind ViewModel.CanChangeAddress, Mode=OneWay}"
                                         Text="{x:Bind ViewModel.ChangeAddressLabel, Mode=OneWay}" />
@@ -355,6 +359,11 @@
                 IsClosable="False"
                 IsOpen="{x:Bind ViewModel.IsAddressCopied, Mode=OneWay}"
                 Message="{x:Bind vm:Strings.AddressCopied}"
+                Severity="Success" />
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind local:StatusView.IsNameCopied(Lan.Notice), Mode=OneWay, FallbackValue=False}"
+                Message="{x:Bind vm:Strings.NameCopied}"
                 Severity="Success" />
         </StackPanel>
     </ScrollViewer>

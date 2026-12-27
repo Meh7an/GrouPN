@@ -69,6 +69,11 @@ public sealed partial class LanViewModel : ObservableObject
     // dropped.
     private int _devicesGeneration;
     private int _fetchingDevices = -1;
+    // The names of this device and of every hub's peers; null before a read, and from an agent
+    // before there were any.
+    private PeerNameList? _names;
+    // Counts the reads of the names, so that the answer to an older one is dropped.
+    private int _namesGeneration;
     private PeerList _knownPeers = new();
 
     public LanViewModel(
@@ -271,6 +276,14 @@ public sealed partial class LanViewModel : ObservableObject
     {
         var before = _hubs;
         _hubs = hubs;
+        if (!Named(before).SequenceEqual(Named(hubs)))
+        {
+            RenderNames();
+            if (hubs.Count > 0)
+            {
+                _ = FetchNamesAsync();
+            }
+        }
         if (!IsBeyondSelected(hubs))
         {
             _devices = null;
@@ -323,7 +336,78 @@ public sealed partial class LanViewModel : ObservableObject
                 : Snapshot is { } own
                     ? Devices.SelectedOnly(own, _hubs.FirstOrDefault(hub => hub.Selected))
                 : null;
-            return list is null ? null : new Devices(list, _hubs, Snapshot, Text);
+            return list is null
+                ? null
+                : new Devices(list, _hubs, Snapshot, PeerNames.Of(_names), Text);
+        }
+    }
+
+    // The peers' names
+
+    /// <summary>Whether some names of peers work with this system.</summary>
+    internal bool HasPeerNames => PeerNames.Of(_names) is not null;
+
+    /// <summary>
+    /// Whether the agent knows names of peers, so a hub that takes none by hand is an older one.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool KnowsNames { get; private set; }
+
+    /// <summary>
+    /// The name others reach this device by on the selected hub, in the form that works; null
+    /// while none answers.
+    /// </summary>
+    [ObservableProperty]
+    public partial string? OwnName { get; private set; }
+
+    private void RenderNames()
+    {
+        KnowsNames = _names is not null;
+        OwnName = _hubs.FirstOrDefault(hub => hub.Selected) is { } selected
+            ? PeerNames.Of(_names)?.Own(selected.Id, selected.Address)
+            : null;
+    }
+
+    /// <summary>
+    /// What the names follow of the hubs: they are asked for as soon as a hub is added, renamed or
+    /// selected, or its connection changes, and with every read of the lists.
+    /// </summary>
+    private static IEnumerable<(string, string, string, HubState, bool)> Named(
+        IEnumerable<ProfileStatus> hubs) =>
+        hubs.Select(hub => (
+            hub.Id,
+            hub.Name,
+            hub.Address,
+            HubText.StateOf(hub),
+            hub.Connection?.Connected?.Selection?.Profile == Profile.Internet));
+
+    /// <summary>Reads the names; they stay as they were after a read that failed.</summary>
+    private async Task FetchNamesAsync()
+    {
+        var generation = ++_namesGeneration;
+        PeerNameList? names;
+        try
+        {
+            var response = await _gateway.ListPeerNamesAsync(CancellationToken.None);
+            if (response.Error is not null)
+            {
+                return;
+            }
+            names = response.Names;
+        }
+        catch (AgentOutdatedException)
+        {
+            names = null;
+        }
+        catch (AgentException)
+        {
+            return;
+        }
+        if (generation == _namesGeneration && !Equals(names, _names))
+        {
+            _names = names;
+            RenderNames();
+            SnapshotChanged?.Invoke(this, EventArgs.Empty);
         }
     }
 
@@ -471,7 +555,10 @@ public sealed partial class LanViewModel : ObservableObject
         _internet = false;
         SetConnected(false);
         SetSavedMode(false);
+        _names = null;
+        _namesGeneration++;
         FollowHubs([]);
+        RenderNames();
         _isOlderAgent = false;
         UpdateLoop();
         Render();
@@ -520,16 +607,25 @@ public sealed partial class LanViewModel : ObservableObject
         _savedMode ? Task.WhenAll(FetchSavedAsync(), FetchListsAsync()) : FetchListsAsync();
 
     /// <summary>
-    /// Reads the peers of every hub and the selected hub's lists, both at once: the agent may wait
-    /// seconds for a slow hub.
+    /// Reads the peers of every hub, the selected hub's lists and the names, all at once: the agent
+    /// may wait seconds for a slow hub.
     /// </summary>
-    private Task FetchListsAsync() => Task.WhenAll(FetchDevicesAsync(), FetchAsync());
+    private Task FetchListsAsync() =>
+        Task.WhenAll(FetchDevicesAsync(), FetchAsync(), FetchNamesAsync());
 
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CopyAddressAsync(string address)
     {
         _clipboard.SetText(address);
         return ShowNoticeAsync(Strings.AddressCopied);
+    }
+
+    /// <summary>Copies a peer's name, or this device's own.</summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task CopyNameAsync(string name)
+    {
+        _clipboard.SetText(name);
+        return ShowNoticeAsync(Strings.NameCopied);
     }
 
     [RelayCommand(AllowConcurrentExecutions = true)]

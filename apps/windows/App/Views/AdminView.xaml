@@ -226,6 +226,7 @@
                     Style="{StaticResource GrouPNCardStyle}"
                     Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 3), Mode=OneWay}">
                     <ItemsControl
+                        x:Name="PeerList"
                         AutomationProperties.Name="{x:Bind vm:Strings.AdminHubPeers}"
                         IsEnabled="{x:Bind Admin.Peers.CanChange, Mode=OneWay}"
                         IsTabStop="False"
@@ -237,6 +238,24 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </Border>
+                <Grid
+                    ColumnSpacing="8"
+                    Visibility="{x:Bind local:AdminView.ShowsOldHub(Admin.Section, KnowsNames, Admin.Peers.OldHubNote), Mode=OneWay}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon
+                        Margin="0,2,0,0"
+                        VerticalAlignment="Top"
+                        FontSize="16"
+                        Glyph="&#xE946;" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Admin.Peers.OldHubNote, Mode=OneWay}"
+                        TextWrapping="WrapWholeWords" />
+                </Grid>
                 <Border
                     Style="{StaticResource GrouPNCardStyle}"
                     Visibility="{x:Bind local:AdminView.Shows(Admin.Section, 4), Mode=OneWay}">

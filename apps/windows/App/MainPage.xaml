@@ -123,6 +123,7 @@
                     ViewModel="{x:Bind Shell.FirstRun}"
                     Visibility="{x:Bind local:MainPage.IsBundlePage(Shell.Page), Mode=OneWay}" />
                 <views:StatusView
+                    Lan="{x:Bind Shell.Lan}"
                     ShowAdapters="{x:Bind Shell.ShowAdaptersCommand}"
                     ShowDiagnostics="{x:Bind Shell.ShowDiagnosticsCommand}"
                     ShowHubs="{x:Bind Shell.ShowHubsCommand}"
@@ -148,6 +149,7 @@
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 6), Mode=OneWay}" />
                 <views:AdminView
                     Admin="{x:Bind Shell.Admin}"
+                    KnowsNames="{x:Bind Shell.Lan.KnowsNames, Mode=OneWay}"
                     ShowHubs="{x:Bind Shell.ShowHubsCommand}"
                     Visibility="{x:Bind local:MainPage.Is(Shell.Page, 7), Mode=OneWay}" />
                 <views:DiagnosticsView

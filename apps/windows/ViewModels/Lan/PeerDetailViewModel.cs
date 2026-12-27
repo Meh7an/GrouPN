@@ -60,6 +60,17 @@ public sealed partial class PeerDetailViewModel : ObservableObject
 
     public bool HasEntries => Entries.Count > 0;
 
+    /// <summary>The names that lead to the device; empty while none does.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasNames))]
+    public partial IReadOnlyList<PeerNameRow> PeerNames { get; private set; } = [];
+
+    public bool HasNames => PeerNames.Count > 0;
+
+    /// <summary>What the names are for and, with several addresses, where they lead.</summary>
+    [ObservableProperty]
+    public partial string NamesIntro { get; private set; } = "";
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSubnetsSectionVisible))]
     public partial IReadOnlyList<SubnetGroup> Subnets { get; private set; } = [];
@@ -140,6 +151,11 @@ public sealed partial class PeerDetailViewModel : ObservableObject
         {
             Entries = page.Entries;
         }
+        if (!PeerNames.SequenceEqual(page.Names.Rows))
+        {
+            PeerNames = page.Names.Rows;
+        }
+        NamesIntro = page.Names.Intro;
         Subnets = page.Subnets;
         ServicesTitle = page.ServicesTitle;
         Services = page.Services;

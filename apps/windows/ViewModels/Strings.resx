@@ -122,6 +122,7 @@
   <data name="MenuCopyAddress" xml:space="preserve"><value>Copy my address ({0})</value></data>
   <data name="MenuCopyAddressNone" xml:space="preserve"><value>Copy my address</value></data>
   <data name="MenuCopyPeerAddress" xml:space="preserve"><value>Copy peer address</value></data>
+  <data name="MenuCopyPeerName" xml:space="preserve"><value>Copy peer name</value></data>
   <data name="MenuAllPeers" xml:space="preserve"><value>All {0} peers…</value><comment>{0}: how many peers, always more than the menu lists</comment></data>
   <data name="PopupExitLine" xml:space="preserve"><value>{0} {1}</value><comment>"Exit route" and its name</comment></data>
   <data name="PopupExitLineAddress" xml:space="preserve"><value>{0} · {1}</value><comment>the exit line and this device's address</comment></data>
@@ -313,7 +314,9 @@
   <data name="ServicePortInvalid" xml:space="preserve"><value>Enter a port from 1 to 65535.</value></data>
   <data name="ServiceDuplicate" xml:space="preserve"><value>{0} is already on this list.</value><comment>{0}: protocol and port, such as TCP 445</comment></data>
   <data name="ServicesFull" xml:space="preserve"><value>A device can announce at most {0} services.</value><comment>{0}: the limit</comment></data>
-  <data name="ErrorNameTaken" xml:space="preserve"><value>{0} is already a peer. Pick another name.</value><comment>{0}: the peer's name</comment></data>
+  <data name="ErrorNameTaken" xml:space="preserve"><value>{0} is taken. Pick another name.</value><comment>{0}: a name some peer has</comment></data>
+  <data name="ErrorNameIsPeer" xml:space="preserve"><value>{0} is already a peer. Pick another name.</value><comment>{0}: the peer's name</comment></data>
+  <data name="ErrorNameUsed" xml:space="preserve"><value>{0} is used by {1}. Pick another name.</value><comment>{0}: a name set by hand; {1}: the peer that has it</comment></data>
   <data name="ErrorPeerNotFound" xml:space="preserve"><value>{0} is no longer on the server's peers list.</value><comment>{0}: the peer's name</comment></data>
   <data name="ErrorKeyNotAdmin" xml:space="preserve"><value>The server didn't accept this key. Choose a key on the admin list, or ask an admin to add yours.</value></data>
   <data name="ErrorSignatureInvalid" xml:space="preserve"><value>The server couldn't verify the signature. Try again, or choose another key.</value></data>
@@ -380,6 +383,25 @@
   <data name="AdminRevoke" xml:space="preserve"><value>Revoke…</value></data>
   <data name="AdminRevokeTitle" xml:space="preserve"><value>Revoke {0}?</value><comment>{0}: the peer's name</comment></data>
   <data name="AdminRevokeBody" xml:space="preserve"><value>{0} loses access now. Its keys can't be restored; it would need a new bundle.</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminRevokeNameOne" xml:space="preserve"><value>Its name {0} becomes free.</value><comment>{0}: a name set by hand</comment></data>
+  <data name="AdminRevokeNames" xml:space="preserve"><value>Its names {0} become free.</value><comment>{0}: two or three names set by hand, as NamesPair joins them</comment></data>
+  <data name="AdminRevokeNamesMany" xml:space="preserve"><value>Its {0} other names become free.</value><comment>{0}: how many, four or more</comment></data>
+  <data name="AdminNames" xml:space="preserve"><value>Names…</value></data>
+  <data name="AdminNamesTitle" xml:space="preserve"><value>Names of {0}</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminNamesIntro" xml:space="preserve"><value>Peers on {0} reach {1} by these names too. Its own name stays.</value><comment>{0}: the hub; {1}: the peer's name</comment></data>
+  <data name="AdminNamesNone" xml:space="preserve"><value>{0} has only its own name.</value><comment>{0}: the peer's name</comment></data>
+  <data name="AdminNamesField" xml:space="preserve"><value>Another name</value></data>
+  <data name="AdminNamesCount" xml:space="preserve"><value>{0} of {1}</value><comment>{0}: how many names set by hand; {1}: how many a peer can have</comment></data>
+  <data name="AdminNamesLimit" xml:space="preserve"><value>A peer can have {0} more names at most. Remove one to add another.</value></data>
+  <data name="AdminNamesSave" xml:space="preserve"><value>Save names</value></data>
+  <data name="AdminNamesSaving" xml:space="preserve"><value>Saving. Your key may ask you to confirm.</value></data>
+  <data name="AdminNameReserved" xml:space="preserve"><value>Programs look up {0} by themselves, so no peer can have this name.</value></data>
+  <data name="AdminNameTwice" xml:space="preserve"><value>{0} already has the name {1}.</value><comment>{0}: the peer's own name</comment></data>
+  <data name="AdminNameLost" xml:space="preserve"><value>{0} is used by {1} now. Remove it here to save the others.</value><comment>{0}: a name set by hand; {1}: the peer that took it</comment></data>
+  <data name="AdminNameLostToPeer" xml:space="preserve"><value>{0} is a peer now. Remove it here to save the others.</value><comment>{0}: a name set by hand that a new peer has as its own</comment></data>
+  <data name="AdminNameAdded" xml:space="preserve"><value>{0} added, {1}</value><comment>what a screen reader says; {1}: AdminNamesCount</comment></data>
+  <data name="AdminNameRemove" xml:space="preserve"><value>Remove {0}</value></data>
+  <data name="AdminNamesOldHub" xml:space="preserve"><value>{0} needs a newer version to give peers more names.</value><comment>{0}: the hub</comment></data>
   <data name="AdminSignsNote" xml:space="preserve"><value>Your key signs this change when you confirm, and it is written to the audit log.</value></data>
   <data name="AdminRevokeButton" xml:space="preserve"><value>Revoke {0}</value><comment>{0}: the peer's name</comment></data>
   <data name="AdminRevoked" xml:space="preserve"><value>Revoked {0}</value><comment>{0}: the peer's name</comment></data>
@@ -971,6 +993,19 @@
   <data name="AddressOn" xml:space="preserve"><value>On {0}</value><comment>the label of a device's address; {0}: the hub</comment></data>
   <data name="AddressOnAs" xml:space="preserve"><value>On {0}, as {1}</value><comment>{0}: the hub; {1}: the name the device has there</comment></data>
   <data name="CopyAddressNamed" xml:space="preserve"><value>Copy {0}, {1}</value><comment>{0}: an address; {1}: its label, "On office"</comment></data>
+  <data name="PeerNames" xml:space="preserve"><value>Names</value><comment>the names a peer is reached by</comment></data>
+  <data name="PeerNamesUse" xml:space="preserve"><value>Use them wherever you would type the address.</value></data>
+  <data name="PeerNamesLeadTo" xml:space="preserve"><value>Use them wherever you would type the address. They lead to {0}.</value><comment>{0}: the first of a device's several addresses</comment></data>
+  <data name="PeerNameOwn" xml:space="preserve"><value>Its own name</value></data>
+  <data name="PeerNameOn" xml:space="preserve"><value>Its name on {0}</value><comment>{0}: the hub</comment></data>
+  <data name="PeerNameByHand" xml:space="preserve"><value>Set by hand</value></data>
+  <data name="PeerNameShortElsewhere" xml:space="preserve"><value>Its full name. The short one leads to {0} on {1}</value><comment>{0}: another peer; {1}: its hub</comment></data>
+  <data name="PeerNameShortAnother" xml:space="preserve"><value>Its full name. The short one leads to another device on {0}</value><comment>{0}: the hub</comment></data>
+  <data name="PeerAlso" xml:space="preserve"><value>Also {0}</value><comment>{0}: one or two more names of a peer</comment></data>
+  <data name="PeerAlsoMore" xml:space="preserve"><value>Also {0}, {1} more</value><comment>{0}: two more names of a peer; {1}: how many are left out</comment></data>
+  <data name="CopyPeerName" xml:space="preserve"><value>Copy {0}</value><comment>{0}: a peer's name</comment></data>
+  <data name="CopyMyName" xml:space="preserve"><value>Copy my name ({0})</value><comment>{0}: this device's name</comment></data>
+  <data name="NameCopied" xml:space="preserve"><value>Name copied</value></data>
   <data name="ServicesOfSelected" xml:space="preserve"><value>Services show for the selected hub, {0}.</value><comment>on the page of a device that is not on it; {0}: the hub</comment></data>
   <data name="NoServicesAnnouncedOn" xml:space="preserve"><value>{0} announces no services on {1}.</value><comment>{0}: the peer's name; {1}: the hub</comment></data>
   <data name="LevelOnlyWhileSelected" xml:space="preserve"><value>Only while {0} is selected</value></data>

@@ -1,5 +1,8 @@
+using System.Globalization;
 using System.Windows.Input;
 using CommunityToolkit.WinUI.Controls;
+using GrouPN.ViewModels;
+using GrouPN.ViewModels.Lan;
 using GrouPN.ViewModels.Status;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -46,6 +49,12 @@ public sealed partial class StatusView : UserControl
         typeof(StatusView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty LanProperty = DependencyProperty.Register(
+        nameof(Lan),
+        typeof(LanViewModel),
+        typeof(StatusView),
+        new PropertyMetadata(null));
+
     private readonly UISettings _settings = new();
 
     public StatusView()
@@ -68,6 +77,20 @@ public sealed partial class StatusView : UserControl
         get => (StatusViewModel?)GetValue(ViewModelProperty);
         set => SetValue(ViewModelProperty, value);
     }
+
+    /// <summary>The peers' names, for the one others reach this device by.</summary>
+    public LanViewModel? Lan
+    {
+        get => (LanViewModel?)GetValue(LanProperty);
+        set => SetValue(LanProperty, value);
+    }
+
+    /// <summary>"Copy my name (laptop-07)".</summary>
+    public static string CopyNameLabel(string? name) =>
+        string.Format(CultureInfo.CurrentCulture, Strings.CopyMyName, name);
+
+    /// <summary>Copying a peer's address has its notice on the page it is on.</summary>
+    public static bool IsNameCopied(string? notice) => notice == Strings.NameCopied;
 
     /// <summary>The Network row's Adapters, which opens the Network adapters page.</summary>
     public ICommand? ShowAdapters
@@ -136,6 +159,14 @@ public sealed partial class StatusView : UserControl
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
         {
             await model.SelectExitCommand.ExecuteAsync(picker.Chosen);
+        }
+    }
+
+    private void OnCopyNameClick(object sender, RoutedEventArgs args)
+    {
+        if (Lan is { OwnName: { } name } lan)
+        {
+            lan.CopyNameCommand.Execute(name);
         }
     }
 

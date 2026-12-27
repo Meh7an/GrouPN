@@ -51,6 +51,17 @@ public sealed partial class AdminPeerRowView : UserControl
         }
     }
 
+    /// <summary>Puts the focus on the row's menu button.</summary>
+    internal void FocusMenu() => MenuButton.Focus(FocusState.Programmatic);
+
+    private async void OnNames(object sender, RoutedEventArgs args)
+    {
+        if (Row is { } row && Host() is { } host)
+        {
+            await host.EditNamesAsync(row);
+        }
+    }
+
     private async void OnMove(object sender, RoutedEventArgs args)
     {
         if (Row is { } row && Host() is { } host)

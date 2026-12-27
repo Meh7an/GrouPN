@@ -39,6 +39,9 @@ public sealed record RowAddress(string Address, string Hub)
 /// <param name="Line">
 /// "Node · Online · Local network · 1 subnet · 2 services", which wraps between its parts only.
 /// </param>
+/// <param name="Also">
+/// "Also bank, files", for a device with names set by hand; else empty.
+/// </param>
 /// <param name="AccessibleName">The row as a screen reader says it.</param>
 public sealed record PeerRow(
     DeviceKey Key,
@@ -47,9 +50,12 @@ public sealed record PeerRow(
     string More,
     PresenceKind Presence,
     string Line,
+    string Also,
     string AccessibleName)
 {
     public bool HasMore => More.Length > 0;
+
+    public bool HasAlso => Also.Length > 0;
 
     public bool IsOnline => Presence == PresenceKind.Online;
 
@@ -115,6 +121,7 @@ internal sealed record PeerPage(
     string Address,
     string Path,
     IReadOnlyList<AddressEntry> Entries,
+    PeerNamesPart Names,
     IReadOnlyList<SubnetGroup> Subnets,
     string ServicesTitle,
     IReadOnlyList<ServiceRow> Services,
@@ -132,10 +139,14 @@ internal sealed record PeerPage(
 /// <param name="snapshot">
 /// The selected hub's own lists, for its services; null while its LAN can't be read.
 /// </param>
+/// <param name="names">
+/// The names of every hub's peers; null where none works, and before a read.
+/// </param>
 internal sealed class Devices(
     DeviceList list,
     IReadOnlyList<ProfileStatus> hubs,
     LanSnapshot? snapshot,
+    PeerNames? names,
     LanText text)
 {
     /// <summary>How many of a device's addresses its row shows.</summary>
@@ -266,7 +277,7 @@ internal sealed class Devices(
         };
 
     public IReadOnlyList<PeerRow> Rows(string query) =>
-        [.. All.Where(device => Matches(device, query)).Select(Row)];
+        [.. All.Where(device => Matches(device, query)).Select(device => Row(device, query))];
 
     /// <summary>
     /// By any name, ignoring case, by any address, and by a hub where hubs are named.
@@ -277,9 +288,10 @@ internal sealed class Devices(
         || device.Addresses.Any(place =>
             (place.Peer?.Name ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)
             || AddressOf(place).Contains(query, StringComparison.Ordinal)
-            || (NamedHub(place.Hub) ?? "").Contains(query, StringComparison.OrdinalIgnoreCase));
+            || (NamedHub(place.Hub) ?? "").Contains(query, StringComparison.OrdinalIgnoreCase))
+        || names?.Matches(device, query) == true;
 
-    private PeerRow Row(Device device)
+    private PeerRow Row(Device device, string query)
     {
         var first = device.Addresses[0];
         var parts = new List<string>
@@ -308,7 +320,9 @@ internal sealed class Devices(
             [.. device.Addresses.Take(RowAddresses)
                 .Select(place => new RowAddress(AddressOf(place), NamedHub(place.Hub) ?? ""))];
         var leftOut = device.Addresses.Count - addresses.Count;
-        var spoken = parts.Prepend(device.Name).Concat(addresses.Select(
+        var also = names is null ? "" : PeerNames.AlsoLine(names.Also(device, query));
+        IEnumerable<string> named = also.Length > 0 ? [device.Name, also] : [device.Name];
+        var spoken = named.Concat(parts).Concat(addresses.Select(
             place => place.HasHub
                 ? Names.Format(Strings.OnHub, place.Address, place.Hub)
                 : place.Address));
@@ -324,6 +338,7 @@ internal sealed class Devices(
             leftOut > 0 ? Names.Format(Strings.MoreAddresses, leftOut) : "",
             KindOf(device.Presence),
             LanText.WrappingLine(parts),
+            also,
             string.Join(Strings.NameSeparator, spoken));
     }
 
@@ -363,6 +378,17 @@ internal sealed class Devices(
         return new TrayPeer(device.Name, address, string.Join(Strings.LineSeparator, parts));
     }
 
+    /// <summary>
+    /// "nas-04 · Online", which copies the name; null for a device without one that answers.
+    /// </summary>
+    public TrayName? TrayName(Device device) =>
+        names?.First(device) is { } name
+            ? new TrayName(
+                name,
+                string.Join(
+                    Strings.LineSeparator, name, text.DevicePresenceLine(device.Presence)))
+            : null;
+
     // A peer's page
 
     public PeerPage Page(Device device)
@@ -388,6 +414,7 @@ internal sealed class Devices(
             NamesHubs
                 ? [.. device.Addresses.Select((at, index) => Entry(device, at, index == 0))]
                 : [],
+            names?.Page(device) ?? PeerNamesPart.None,
             [.. device.Addresses.Where(at => at.Peer?.Subnets.Count > 0).Select(Subnets)],
             place is not null && named is not null
                 ? Names.Format(Strings.OnHub, Strings.PeerServices, named)

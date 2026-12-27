@@ -98,7 +98,10 @@ public static class Names
         error.KindCase switch
         {
             AgentError.KindOneofCase.Busy => ProductInfo.Fill(Strings.ErrorBusy),
-            AgentError.KindOneofCase.AgentFailure => ProductInfo.Fill(Strings.ErrorAgentFailure),
+            // What the agent could not do, in its own sentence where it has one.
+            AgentError.KindOneofCase.AgentFailure => error.AgentFailure.Detail.Length > 0
+                ? error.AgentFailure.Detail
+                : ProductInfo.Fill(Strings.ErrorAgentFailure),
             AgentError.KindOneofCase.NoProfile => Strings.ErrorNoProfile,
             AgentError.KindOneofCase.NotConnected => Strings.ErrorNotConnected,
             AgentError.KindOneofCase.LanUnavailable =>
@@ -122,6 +125,14 @@ public static class Names
                 when error.ProfileConflict.Detail.Length > 0 => error.ProfileConflict.Detail,
             _ => ProductInfo.Fill(Strings.ErrorRefused),
         };
+
+    /// <summary>
+    /// Says that <paramref name="peer"/> has a name, as its own or by hand.
+    /// </summary>
+    internal static string Used(string name, string peer) =>
+        name == peer
+            ? Format(Strings.ErrorNameIsPeer, name)
+            : Format(Strings.ErrorNameUsed, name, peer);
 
     /// <summary>"home and office", "home, office and lab".</summary>
     internal static string Join(IReadOnlyList<string> names) =>

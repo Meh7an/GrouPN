@@ -38,6 +38,12 @@ public interface IAgentGateway
     /// </summary>
     Task<ListDevicesResponse> ListDevicesAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Lists the names this device and every hub's peers are reached by (revision 29). It asks no
+    /// hub.
+    /// </summary>
+    Task<ListPeerNamesResponse> ListPeerNamesAsync(CancellationToken cancellationToken);
+
     /// <summary>Lists every announced service with the server's last reachability check.</summary>
     Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken);
 

@@ -34,6 +34,14 @@ public sealed partial class PeerDetailView : UserControl, ILanHost
         }
     }
 
+    private void OnCopyName(object sender, RoutedEventArgs args)
+    {
+        if (sender is Button { Tag: string name })
+        {
+            Shell?.Lan.CopyNameCommand.Execute(name);
+        }
+    }
+
     private void OnCopyAddress(object sender, RoutedEventArgs args)
     {
         if (Shell?.Lan.Detail is { Address.Length: > 0 } detail)

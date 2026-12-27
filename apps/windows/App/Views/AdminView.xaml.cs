@@ -14,6 +14,9 @@ public interface IAdminPeersHost
 {
     AdminViewModel? Admin { get; }
 
+    /// <summary>Opens the dialog with the peer's names set by hand.</summary>
+    Task EditNamesAsync(AdminPeerRow row);
+
     Task MoveAsync(AdminPeerRow row);
 
     Task RevokeAsync(AdminPeerRow row);
@@ -39,9 +42,22 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
         typeof(AdminView),
         new PropertyMetadata(null));
 
+    public static readonly DependencyProperty KnowsNamesProperty = DependencyProperty.Register(
+        nameof(KnowsNames),
+        typeof(bool),
+        typeof(AdminView),
+        new PropertyMetadata(false));
+
     public AdminView()
     {
         InitializeComponent();
+    }
+
+    /// <summary>Whether the agent knows names of peers.</summary>
+    public bool KnowsNames
+    {
+        get => (bool)GetValue(KnowsNamesProperty);
+        set => SetValue(KnowsNamesProperty, value);
     }
 
     /// <summary>Change hub, which opens the Hubs page.</summary>
@@ -81,6 +97,32 @@ public sealed partial class AdminView : UserControl, IAdminPeersHost
             : Visibility.Collapsed;
 
     public static string FullNote => LocalServicesViewModel.FullNote;
+
+    /// <summary>
+    /// The line for a hub from before names set by hand, on Peers: with an agent that does not
+    /// know names itself, nothing says which of the two is older.
+    /// </summary>
+    public static Visibility ShowsOldHub(AdminSection section, bool knowsNames, string note) =>
+        section == AdminSection.Peers && knowsNames && note.Length > 0
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
+    public async Task EditNamesAsync(AdminPeerRow row)
+    {
+        if (Admin?.Peers is not { CanChange: true } peers || peers.NewNamesForm(row) is not { } form)
+        {
+            return;
+        }
+        await new PeerNamesDialog(peers, form) { XamlRoot = XamlRoot }.ShowAsync();
+        // The rows may have been drawn again since, so the peer's new menu button takes the focus.
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            PeerList.UpdateLayout();
+            Ancestors.Below<AdminPeerRowView>(
+                PeerList,
+                view => view.Row?.Name == row.Name)?.FocusMenu();
+        });
+    }
 
     public async Task MoveAsync(AdminPeerRow row)
     {

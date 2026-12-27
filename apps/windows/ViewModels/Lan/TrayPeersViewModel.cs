@@ -11,6 +11,9 @@ public sealed record TrayPeer(string Name, string Address, string Label)
     public bool CanCopy => Address.Length > 0;
 }
 
+/// <summary>One peer's name in the tray menu: "nas-04 · Online", which copies the name.</summary>
+public sealed record TrayName(string Name, string Label);
+
 /// <summary>
 /// The tray menu's peers: the first <see cref="Limit"/> in the Peers view's order (online first,
 /// then by name), and "All 14 peers…" when there are more.
@@ -31,6 +34,10 @@ public sealed partial class TrayPeersViewModel : ObservableObject
     [ObservableProperty]
     public partial IReadOnlyList<TrayPeer> Items { get; private set; } = [];
 
+    /// <summary>The names of the same peers; null where no name works.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<TrayName>? PeerNames { get; private set; }
+
     /// <summary>"All 14 peers…" when the LAN holds more peers than the menu lists; else null.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasMore))]
@@ -43,6 +50,9 @@ public sealed partial class TrayPeersViewModel : ObservableObject
         var shown = _lan.Shown;
         var count = shown?.All.Count ?? 0;
         Items = shown is null ? [] : [.. shown.All.Take(Limit).Select(shown.TrayPeer)];
+        PeerNames = !_lan.HasPeerNames ? null
+            : shown is null ? []
+            : [.. shown.All.Take(Limit).Select(shown.TrayName).OfType<TrayName>()];
         MoreLabel = count > Limit ? Names.Format(Strings.MenuAllPeers, count) : null;
     }
 }

@@ -191,6 +191,7 @@ public sealed partial class AdminViewModel : ObservableObject
         var selected = status.Profiles.FirstOrDefault(hub => hub.Selected);
         HubName = HubText.SelectedOfSeveral(status.Profiles)?.Name;
         Peers.SetOverlay(selected?.Overlay, status.HasAddress ? status.Address : null);
+        Peers.Hub = selected?.Name;
         var before = _hub;
         _hub = selected?.Id;
         if (before is null || _hub == before)

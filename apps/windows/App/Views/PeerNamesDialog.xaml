@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<!--
+  The names of a peer, from its menu in Admin, Peers (design/screens/ScreenPeerNamesEdit.dc.html):
+  the ones set by hand with a Remove button each, a field that adds one, and Save names, which signs
+  the whole list once. It scrolls on its own, as a ContentDialog does not.
+-->
+<ContentDialog
+    x:Class="GrouPN.Views.PeerNamesDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:admin="using:GrouPN.ViewModels.Admin"
+    xmlns:local="using:GrouPN.Views"
+    xmlns:vm="using:GrouPN.ViewModels"
+    Title="{x:Bind Form.Title}"
+    CloseButtonText="{x:Bind vm:Strings.Cancel}"
+    Closing="OnClosing"
+    DefaultButton="Primary"
+    IsPrimaryButtonEnabled="{x:Bind Form.CanSave, Mode=OneWay}"
+    Opened="OnOpened"
+    PrimaryButtonClick="OnSaveClick"
+    PrimaryButtonStyle="{StaticResource AccentButtonStyle}"
+    PrimaryButtonText="{x:Bind vm:Strings.AdminNamesSave}"
+    Style="{StaticResource DefaultContentDialogStyle}">
+
+    <ScrollViewer Margin="-12,0">
+        <StackPanel Margin="12,0,12,4" Spacing="12">
+            <TextBlock
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind Form.Intro}"
+                TextWrapping="WrapWholeWords" />
+            <InfoBar
+                local:Live.Setting="Assertive"
+                IsClosable="False"
+                IsOpen="{x:Bind Form.HasError, Mode=OneWay}"
+                Message="{x:Bind Form.Error, Mode=OneWay}"
+                Severity="Error" />
+            <Border Style="{StaticResource GrouPNCardStyle}">
+                <Grid>
+                    <ItemsControl
+                        x:Name="List"
+                        AutomationProperties.Name="{x:Bind Form.Title}"
+                        IsEnabled="{x:Bind Form.CanEdit, Mode=OneWay}"
+                        IsTabStop="False"
+                        ItemsSource="{x:Bind Form.Rows, Mode=OneWay}"
+                        Visibility="{x:Bind Form.HasRows, Mode=OneWay}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="admin:EditedName">
+                                <StackPanel>
+                                    <Rectangle
+                                        Height="1"
+                                        Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                        Visibility="{x:Bind local:LanFormat.Unless(IsFirst)}" />
+                                    <Grid
+                                        MinHeight="40"
+                                        Padding="0,4"
+                                        ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock
+                                                Style="{StaticResource BodyStrongTextBlockStyle}"
+                                                Text="{x:Bind Name}"
+                                                TextWrapping="Wrap" />
+                                            <TextBlock
+                                                local:Live.Setting="Assertive"
+                                                Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                                                Style="{StaticResource CaptionTextBlockStyle}"
+                                                Text="{x:Bind Error}"
+                                                TextWrapping="WrapWholeWords"
+                                                Visibility="{x:Bind HasError}" />
+                                        </StackPanel>
+                                        <Button
+                                            Grid.Column="1"
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="{x:Bind RemoveName}"
+                                            Background="Transparent"
+                                            BorderThickness="0"
+                                            Click="OnRemoveClick"
+                                            Tag="{x:Bind Name}"
+                                            ToolTipService.ToolTip="{x:Bind RemoveName}">
+                                            <FontIcon FontSize="12" Glyph="&#xE711;" />
+                                        </Button>
+                                    </Grid>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock
+                        MinHeight="40"
+                        Padding="0,10"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Form.NoneText}"
+                        TextWrapping="WrapWholeWords"
+                        Visibility="{x:Bind Form.IsEmpty, Mode=OneWay}" />
+                </Grid>
+            </Border>
+
+            <StackPanel Spacing="4" Visibility="{x:Bind Form.HasRoom, Mode=OneWay}">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind vm:Strings.AdminNamesField}" />
+                    <TextBlock
+                        Grid.Column="1"
+                        Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                        Style="{StaticResource BodyTextBlockStyle}"
+                        Text="{x:Bind Form.Count, Mode=OneWay}" />
+                </Grid>
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox
+                        x:Name="Field"
+                        AutomationProperties.HelpText="{x:Bind vm:Strings.AdminPeerNameHint}"
+                        AutomationProperties.Name="{x:Bind vm:Strings.AdminNamesField}"
+                        IsReadOnly="{x:Bind Form.IsSaving, Mode=OneWay}"
+                        IsSpellCheckEnabled="False"
+                        KeyDown="OnFieldKeyDown"
+                        MaxLength="64"
+                        Text="{x:Bind Form.Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <Button
+                        Grid.Column="1"
+                        Click="OnAddClick"
+                        Content="{x:Bind vm:Strings.Add}"
+                        IsEnabled="{x:Bind Form.CanAdd, Mode=OneWay}" />
+                </Grid>
+                <TextBlock
+                    local:Live.Setting="Assertive"
+                    Foreground="{ThemeResource GrouPNStatusDownForegroundBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind Form.InputError, Mode=OneWay}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Form.HasInputError, Mode=OneWay}" />
+                <TextBlock
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="{x:Bind vm:Strings.AdminPeerNameHint}"
+                    TextWrapping="WrapWholeWords"
+                    Visibility="{x:Bind Form.ShowsHint, Mode=OneWay}" />
+            </StackPanel>
+            <TextBlock
+                Style="{StaticResource BodyTextBlockStyle}"
+                Text="{x:Bind admin:PeerNamesForm.LimitText}"
+                TextWrapping="WrapWholeWords"
+                Visibility="{x:Bind Form.IsFull, Mode=OneWay}" />
+
+            <TextBlock
+                local:Live.Setting="Polite"
+                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                Style="{StaticResource CaptionTextBlockStyle}"
+                Text="{x:Bind Form.Note, Mode=OneWay}"
+                TextWrapping="WrapWholeWords" />
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

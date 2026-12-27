@@ -68,6 +68,12 @@ internal sealed class FakeGateway : IAgentGateway
 
     public int DeviceReads { get; private set; }
 
+    /// <summary>Answers ListPeerNames; by default as an agent older than the call.</summary>
+    public Func<Task<ListPeerNamesResponse>> NamesReply { get; set; } =
+        () => Task.FromException<ListPeerNamesResponse>(new AgentOutdatedException("", null));
+
+    public int NameReads { get; private set; }
+
     public Func<Task<ListServicesResponse>> ServicesReply { get; set; } =
         () => Task.FromResult(new ListServicesResponse { Services = SampleLan.Services() });
 
@@ -286,6 +292,12 @@ internal sealed class FakeGateway : IAgentGateway
     {
         DeviceReads++;
         return DevicesReply();
+    }
+
+    public Task<ListPeerNamesResponse> ListPeerNamesAsync(CancellationToken cancellationToken)
+    {
+        NameReads++;
+        return NamesReply();
     }
 
     public Task<ListServicesResponse> ListServicesAsync(CancellationToken cancellationToken)

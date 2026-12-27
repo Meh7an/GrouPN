@@ -43,6 +43,7 @@ internal sealed class TrayIcon : IDisposable
     private readonly List<(RadioMenuFlyoutItem Item, Exit Exit)> _exits = [];
     private readonly MenuFlyoutItem _copyItem;
     private readonly MenuFlyoutSubItem _peerMenu = new() { Text = Strings.MenuCopyPeerAddress };
+    private readonly MenuFlyoutSubItem _nameMenu = new() { Text = Strings.MenuCopyPeerName };
     private readonly MenuFlyoutItem _allPeersItem;
     private readonly MenuFlyoutItem _quitItem;
     private DrawingIcon? _drawn;
@@ -244,16 +245,50 @@ internal sealed class TrayIcon : IDisposable
             });
         }
         _peerMenu.IsEnabled = peers.Items.Count > 0;
+        var last = RenderNames(peers.PeerNames);
         var listed = _menu.Items.Contains(_allPeersItem);
         if (peers.HasMore && !listed)
         {
-            _menu.Items.Insert(_menu.Items.IndexOf(_peerMenu) + 1, _allPeersItem);
+            _menu.Items.Insert(_menu.Items.IndexOf(last) + 1, _allPeersItem);
         }
         else if (!peers.HasMore && listed)
         {
             _menu.Items.Remove(_allPeersItem);
         }
         _allPeersItem.Text = peers.MoreLabel ?? "";
+    }
+
+    /// <summary>
+    /// The names of the same peers under Copy peer name; the submenu is there only where names
+    /// work. Returns the last of the peers' submenus.
+    /// </summary>
+    private MenuFlyoutSubItem RenderNames(IReadOnlyList<TrayName>? names)
+    {
+        var listed = _menu.Items.Contains(_nameMenu);
+        if (names is null)
+        {
+            if (listed)
+            {
+                _menu.Items.Remove(_nameMenu);
+            }
+            return _peerMenu;
+        }
+        if (!listed)
+        {
+            _menu.Items.Insert(_menu.Items.IndexOf(_peerMenu) + 1, _nameMenu);
+        }
+        _nameMenu.Items.Clear();
+        foreach (var peer in names)
+        {
+            _nameMenu.Items.Add(new MenuFlyoutItem
+            {
+                Text = peer.Label,
+                Command = _lan.CopyNameCommand,
+                CommandParameter = peer.Name,
+            });
+        }
+        _nameMenu.IsEnabled = names.Count > 0;
+        return _nameMenu;
     }
 
     private void Render()
