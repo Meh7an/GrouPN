@@ -9,6 +9,7 @@ import uniffi.mobile_core.HubRecord
 import uniffi.mobile_core.ListedHubRecord
 import uniffi.mobile_core.PeerKind
 import uniffi.mobile_core.PeerRecord
+import uniffi.mobile_core.ServiceList
 import uniffi.mobile_core.Status
 
 /** A device by a hub that lists it and its name there, which that hub gives to no other. */
@@ -113,12 +114,20 @@ object Devices {
      * What the tab says when the selected hub's own list could not be read; null while the phone is
      * still connecting, after which it is read again.
      */
-    fun unread(status: Status?): String? {
+    fun unread(status: Status?): String? = unread(status, Strings.PEERS_OFFLINE, Strings::hubPeersLater)
+
+    /** The services as they show: a list that could not be read says why as [unread] does for the peers. */
+    fun services(read: Loaded<ServiceList>, status: Status?): Loaded<ServiceList> {
+        if (read !is Loaded.Failed || !read.offline) return read
+        return unread(status, Strings.OFFLINE, Strings::hubServicesLater)?.let { read.copy(message = it) } ?: Loaded.Loading
+    }
+
+    private fun unread(status: Status?, notConnected: String, noAnswer: (hub: String) -> String): String? {
         val hub = status?.hubs?.firstOrNull { it.selected }
         return when {
-            hub == null || !Hubs.wantsLan(hub) -> Strings.PEERS_OFFLINE
+            hub == null || !Hubs.wantsLan(hub) -> notConnected
             Hubs.state(hub) == HubState.CONNECTING -> null
-            else -> Strings.hubPeersLater(hub.name)
+            else -> noAnswer(hub.name)
         }
     }
 

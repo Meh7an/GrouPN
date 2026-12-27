@@ -577,13 +577,13 @@ private fun GroupnApp(holder: ModelHolder, close: () -> Unit) {
             val services by holder.network.services.collectAsStateWithLifecycle()
             val list = (devices as? Loaded.Ready)?.value
             val device = list?.let { Devices.find(it, shown.keys) }
-            LaunchedEffect(shown) { holder.network.refreshServices() }
+            LaunchedEffect(shown, Hubs.standing(hubsNow), canRead) { holder.network.refreshServices() }
             if (device == null) {
                 LaunchedEffect(Unit) { model.back() }
             } else {
                 PeerDetailScreen(
                     Devices.page(status, list, device, names),
-                    services,
+                    Devices.services(services, status),
                     back = { model.back() },
                     checkAgain = holder.network::refreshServices,
                     openNetworkSettings = { context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS)) },
@@ -744,7 +744,7 @@ private fun Tabs(
                 val peers by holder.network.peers.collectAsStateWithLifecycle()
                 val local by holder.network.local.collectAsStateWithLifecycle()
                 ServicesTab(
-                    services,
+                    Devices.services(services, status),
                     (peers as? Loaded.Ready)?.value.orEmpty(),
                     local,
                     hub,

@@ -396,6 +396,7 @@ object Strings {
     const val HUB_PEERS_UNKNOWN = "Its peers show as Unknown until it answers."
     const val HUB_PEERS_LATER = "Its peers show once it answers."
     fun hubPeersLater(hub: String) = "${hubUnreachable(hub)}. $HUB_PEERS_LATER"
+    fun hubServicesLater(hub: String) = "${hubUnreachable(hub)}. Its services show once it answers."
     fun peersOnHubs(count: Int, hubs: Int, online: Int) =
         (if (count == 1) "1 peer" else "$count peers") + " on $hubs hubs · $online online"
     fun hubPeersUnused(hub: String) = "$hub's peers aren't listed"

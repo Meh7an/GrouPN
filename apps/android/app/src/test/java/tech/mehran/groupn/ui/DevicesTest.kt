@@ -22,6 +22,7 @@ import uniffi.mobile_core.PeerKind
 import uniffi.mobile_core.PeerRecord
 import uniffi.mobile_core.Profile
 import uniffi.mobile_core.Selection
+import uniffi.mobile_core.ServiceList
 
 /** The Peers tab's list of every hub's devices, with home (10.201.0) selected and office (10.201.1) on. */
 class DevicesTest {
@@ -200,6 +201,23 @@ class DevicesTest {
         assertNull("still connecting", said(STARTING))
         listOf(ON, AGAIN, DOWN).forEach { assertEquals("home can't be reached. Its peers show once it answers.", said(it)) }
         assertEquals("Connect in LAN or Full to see your peers.", Devices.unread(null))
+    }
+
+    @Test
+    fun servicesThatCouldNotBeReadSayWhyByHowTheHubStands() {
+        val offline = Loaded.Failed("Connect in LAN or Full to reach your server.", offline = true)
+        fun shown(home: Connection) = Devices.services(offline, three(home, office = Connection.Off))
+
+        assertEquals(offline, shown(Connection.Off))
+        assertEquals(offline, Devices.services(offline, null))
+        assertEquals("still connecting", Loaded.Loading, shown(STARTING))
+        listOf(ON, AGAIN, DOWN).forEach {
+            assertEquals("home can't be reached. Its services show once it answers.", (shown(it) as Loaded.Failed).message)
+        }
+
+        val refused = Loaded.Failed("no such service", offline = false)
+        val list = Loaded.Ready(ServiceList(emptyList(), null))
+        listOf(refused, list, Loaded.Loading).forEach { assertEquals(it, Devices.services(it, three(home = DOWN))) }
     }
 
     @Test
