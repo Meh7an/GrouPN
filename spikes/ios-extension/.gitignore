@@ -1,0 +1,8 @@
+# Built by build-core.sh
+/generated/
+# This Mac's team, and the lab hubs' bundles, which hold keys
+/Local.xcconfig
+/trial/lab/
+# Xcode's own
+/build/
+xcuserdata/

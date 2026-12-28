@@ -2,7 +2,7 @@ use std::{
     io,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -14,10 +14,20 @@ use tokio::{
 use crate::platform::Wake;
 
 /// The largest piece of a stream moved through a channel at once.
-pub const CHUNK: usize = 128 * 1024;
+static CHUNK: AtomicUsize = AtomicUsize::new(128 * 1024);
 
 /// Pieces in flight per direction; with [`CHUNK`] this bounds a flow's buffering at 1 MiB.
-const CHANNEL_DEPTH: usize = 8;
+static CHANNEL_DEPTH: AtomicUsize = AtomicUsize::new(8);
+
+pub fn chunk() -> usize {
+    CHUNK.load(Ordering::Relaxed)
+}
+
+/// The iOS trial (v0.3 M7.2) only: sets both for every later connection of this process.
+pub fn set_flow_buffers(chunk: usize, depth: usize) {
+    CHUNK.store(chunk.max(1024), Ordering::Relaxed);
+    CHANNEL_DEPTH.store(depth.max(1), Ordering::Relaxed);
+}
 
 /// The stack thread's end of one flow's channels.
 #[derive(Debug)]
@@ -52,8 +62,9 @@ impl std::fmt::Debug for Ends {
 }
 
 pub fn pair(waker: &Arc<dyn Wake>) -> (Bridge, Ends) {
-    let (up_tx, up_rx) = mpsc::channel(CHANNEL_DEPTH);
-    let (down_tx, down_rx) = mpsc::channel(CHANNEL_DEPTH);
+    let depth = CHANNEL_DEPTH.load(Ordering::Relaxed);
+    let (up_tx, up_rx) = mpsc::channel(depth);
+    let (down_tx, down_rx) = mpsc::channel(depth);
     let up_blocked = Arc::new(AtomicBool::new(false));
     let reset = Arc::new(AtomicBool::new(false));
     let bridge = Bridge {
@@ -157,7 +168,7 @@ impl Ends {
         // while the client keeps its own side open and the upload waits on it.
         let download = async move {
             loop {
-                let mut chunk = Vec::with_capacity(CHUNK);
+                let mut chunk = Vec::with_capacity(chunk());
                 // The reset is set while the channel is open, or the stack could send a FIN first.
                 let read = reader.read_buf(&mut chunk).await;
                 if read.inspect_err(|_| down_resetter.reset())? == 0

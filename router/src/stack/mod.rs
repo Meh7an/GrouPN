@@ -35,7 +35,7 @@ use tokio::sync::mpsc::{
 
 use self::{
     device::QueueDevice,
-    flow::{Bridge, CHUNK, Ends},
+    flow::{Bridge, Ends, chunk},
 };
 use crate::platform::{PacketIo, Wake};
 
@@ -451,7 +451,7 @@ fn pump_up(socket: &mut tcp::Socket, bridge: &mut Bridge) -> bool {
         };
         match room(up, &bridge.up_blocked) {
             Room::Ready(permit) => {
-                permit.send(drain(socket, CHUNK));
+                permit.send(drain(socket, chunk()));
                 moved = true;
                 continue;
             }

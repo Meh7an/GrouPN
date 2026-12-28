@@ -19,6 +19,7 @@ members = [
     "spikes/adapters",
     "spikes/desync/dial",
     "spikes/desync/tools",
+    "spikes/ios-extension/core",
     "spikes/ipc",
     "spikes/landirect",
     "spikes/landirect/mobile",

@@ -83,8 +83,8 @@ fn installed() -> Option<(Package, bool)> {
     (exe.parent()? == folder).then_some((Package::Msi, false))
 }
 
-/// An Android device updates through its app store, never through the agent.
-#[cfg(target_os = "android")]
+/// A phone updates through its app store, never through the agent.
+#[cfg(any(target_os = "android", target_os = "ios"))]
 fn installed() -> Option<(Package, bool)> {
     None
 }

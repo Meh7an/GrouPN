@@ -70,6 +70,7 @@ pub use platform::{
 };
 pub use router::{Event, Limits, MAX_TCP_FLOWS, Router, TUN};
 pub use socket2;
+pub use stack::flow::set_flow_buffers;
 pub use steps::Steps;
 
 /// Locks a mutex whose data stays whole even when a holder panicked.
