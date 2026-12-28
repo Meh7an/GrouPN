@@ -1026,6 +1026,7 @@ where
     }
 
     async fn handle(&mut self, command: Command) {
+        self.take_path_while_idle();
         let (result, reply) = match command {
             Command::Resume { saved, reply } => (self.resume(*saved).await, reply),
             Command::HandOver { reply } => {
@@ -1724,9 +1725,7 @@ where
         if path == self.state.path {
             return;
         }
-        info!(path = %describe_path(&path), "the physical network changed");
-        self.events
-            .record(format!("network changed: {}", describe_path(&path)));
+        self.record_path(&path);
         let moved_there = self.state.exit.up
             && self.state.stream_adapter.is_some()
             && self.state.stream_adapter == path.v4.as_ref().map(|link| link.index);
@@ -1738,6 +1737,29 @@ where
             return;
         }
         self.recover_path().await;
+    }
+
+    /// Takes the physical path as it is now while no hub uses it. A phone's core learns its network
+    /// only after it started, and what connects right after that is on that network already: it
+    /// must not be taken for moved, and connected anew, once the notice has settled.
+    fn take_path_while_idle(&mut self) {
+        let idle = self.state.connection == ConnectionState::Off
+            && self.state.exit.target.is_none()
+            && self.others.is_empty();
+        if !idle {
+            return;
+        }
+        let path = self.parts.router.physical();
+        if path != self.state.path {
+            self.record_path(&path);
+            self.set_path(path);
+        }
+    }
+
+    fn record_path(&self, path: &PhysicalPath) {
+        info!(path = %describe_path(path), "the physical network changed");
+        self.events
+            .record(format!("network changed: {}", describe_path(path)));
     }
 
     fn set_path(&mut self, path: PhysicalPath) {
@@ -3218,6 +3240,20 @@ mod tests {
 
         assert!(agent.transport.connects().is_empty());
         assert_eq!(agent.status().connection, ConnectionState::Off);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn test_a_network_learned_just_before_connecting_does_not_connect_twice() {
+        let agent = Harness::imported(Profile::Full).await;
+
+        agent.router.set_physical(path_over("en1", [10, 0, 0, 1]));
+        agent.signal(Signal::NetworkChanged).await;
+        agent.handle.connect(None).await.unwrap();
+        sleep(SETTLED).await;
+
+        assert_eq!(agent.transport.connects().len(), 1);
+        assert_eq!(agent.handle.physical(), path_over("en1", [10, 0, 0, 1]));
+        assert!(is_connected(&agent.status()));
     }
 
     #[test]
