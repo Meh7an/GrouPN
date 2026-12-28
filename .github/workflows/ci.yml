@@ -160,25 +160,14 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Start a simulator
-        run: |
-          id=$(xcrun simctl list devices available --json |
-            jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid // empty')
-          [ -n "$id" ] || { echo "the runner has no iPhone simulator" >&2; exit 1; }
-          xcrun simctl boot "$id"
-          xcrun simctl bootstatus "$id"
-
       - name: Clippy
+        timeout-minutes: 10
         run: >-
           cargo clippy --locked --target aarch64-apple-ios
           -p mobile-core -p agent -p router --no-default-features --lib -- -D warnings
 
-      - name: Test
-        run: >-
-          cargo test --locked --target aarch64-apple-ios-sim
-          -p mobile-core -p router --no-default-features --lib
-
       - name: Build
+        timeout-minutes: 20
         run: >-
           cargo rustc --release --locked --target aarch64-apple-ios
           -p mobile-core --no-default-features --lib --crate-type staticlib
@@ -189,6 +178,28 @@ jobs:
             --library target/aarch64-apple-ios/release/libmobile_core.a \
             --language swift --no-format --out-dir "$RUNNER_TEMP/swift"
           grep -q "class Core" "$RUNNER_TEMP/swift/mobile_core.swift"
+
+      - name: Build the tests
+        timeout-minutes: 10
+        run: >-
+          cargo test --locked --target aarch64-apple-ios-sim
+          -p mobile-core -p router --no-default-features --lib --no-run
+
+      # After everything is compiled: a running simulator leaves the runner little to compile with.
+      - name: Start a simulator
+        timeout-minutes: 10
+        run: |
+          id=$(xcrun simctl list devices available --json |
+            jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid // empty')
+          [ -n "$id" ] || { echo "the runner has no iPhone simulator" >&2; exit 1; }
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+
+      - name: Test
+        timeout-minutes: 10
+        run: >-
+          cargo test --locked --target aarch64-apple-ios-sim
+          -p mobile-core -p router --no-default-features --lib
 
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
