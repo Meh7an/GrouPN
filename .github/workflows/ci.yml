@@ -135,6 +135,61 @@ jobs:
           sh packaging/android/channel.sh apk "$outputs/apk/apk/debug/app-apk-debug.apk"
           sh packaging/android/channel.sh play "$outputs/bundle/playRelease/app-play-release.aab"
 
+  # mobile-core for the iOS app: linted for the iPhone, its and the router's tests run in a
+  # simulator, and the library and its Swift bindings built as the app ships them. Nothing is
+  # signed. The image's default Xcode is an older one.
+  ios:
+    name: iOS core (xcode-27)
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+      CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER: xcrun simctl spawn booted
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the toolchain and the iOS targets
+        run: |
+          xcodebuild -version
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Start a simulator
+        run: |
+          id=$(xcrun simctl list devices available --json |
+            jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid // empty')
+          [ -n "$id" ] || { echo "the runner has no iPhone simulator" >&2; exit 1; }
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+
+      - name: Clippy
+        run: >-
+          cargo clippy --locked --target aarch64-apple-ios
+          -p mobile-core -p agent -p router --no-default-features --lib -- -D warnings
+
+      - name: Test
+        run: >-
+          cargo test --locked --target aarch64-apple-ios-sim
+          -p mobile-core -p router --no-default-features --lib
+
+      - name: Build
+        run: >-
+          cargo rustc --release --locked --target aarch64-apple-ios
+          -p mobile-core --no-default-features --lib --crate-type staticlib
+
+      - name: Generate the Swift bindings
+        run: |
+          cargo run --locked -p mobile-core --bin uniffi-bindgen -- generate \
+            --library target/aarch64-apple-ios/release/libmobile_core.a \
+            --language swift --no-format --out-dir "$RUNNER_TEMP/swift"
+          grep -q "class Core" "$RUNNER_TEMP/swift/mobile_core.swift"
+
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
   schema:
