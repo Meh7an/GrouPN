@@ -87,7 +87,7 @@ server keeps one more copy, which only root can read, in the backup folder that 
 
 | Option | Meaning |
 | --- | --- |
-| `--peer NAME:node\|app\|android:HOST` | A device to create, as for `init` [below](#2-set-up-the-hub). Repeat for more. A new hub needs at least one. |
+| `--peer NAME:node\|app\|phone:HOST` | A device to create, as for `init` [below](#2-set-up-the-hub). Repeat for more. A new hub needs at least one. |
 | `--admin-key FILE` | An SSH public key that may sign admin changes. Repeat for more. |
 | `--address IPV4` | The hub's public address, when the name you give `ssh` does not lead to it. |
 | `--target SITE` | The site REALITY borrows (default `www.microsoft.com`). |
@@ -152,8 +152,8 @@ and the tools they need (`wireguard-tools`, `iproute2`, `iptables`). It starts n
 
 `groupn-server init` makes the keys and the database, writes the configuration and units, and
 starts the hub. Name at least one device to join first: a computer (`node`), a phone with the
-sing-box app (`app`) or a phone with GrouPN's Android app (`android`), with the host number it
-gets on the overlay (2 to 254; the hub is 1).
+sing-box app (`app`) or a phone with GrouPN (`phone`; hubs before 0.3.6 call it `android`), with
+the host number it gets on the overlay (2 to 254; the hub is 1).
 
 ```sh
 sudo groupn-server init --address 203.0.113.10 \
@@ -169,7 +169,7 @@ same command without `--plan` when it reads right. The other options:
 | Option | Meaning |
 | --- | --- |
 | `--address IPV4` | The hub's public address; devices dial it. Required. |
-| `--peer NAME:node\|app\|android:HOST` | A device to create now, with its keys and bundle. Repeat for more. At least one is required, so a device can join. |
+| `--peer NAME:node\|app\|phone:HOST` | A device to create now, with its keys and bundle. Repeat for more. At least one is required, so a device can join. |
 | `--admin-key FILE` | An SSH public key for the admin list. Repeat for more. Add one later with `groupn-server admin-key add FILE`. |
 | `--bundles DIR` | Where the devices' bundles go (root-only; default `./groupn-bundles`). |
 | `--sni DOMAIN` | The site REALITY borrows (default `www.microsoft.com`). |

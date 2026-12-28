@@ -8,7 +8,7 @@ namespace GrouPN.ViewModels.Admin;
 
 /// <summary>
 /// A peer on the admin lists, this device included. <paramref name="GroupnApp"/> marks a phone
-/// that runs GrouPN's Android app, whose bundle also shows as a code to scan.
+/// that runs GrouPN, whose bundle also shows as a code to scan.
 /// </summary>
 public sealed record AdminPeerRow(
     string Name,
@@ -18,7 +18,7 @@ public sealed record AdminPeerRow(
     bool GroupnApp = false)
 {
     public string KindLabel => GroupnApp
-        ? Strings.KindAndroidPhone
+        ? Strings.KindGroupnPhone
         : Kind == DeviceKind.App ? Strings.KindPhone : Strings.KindNode;
 
     /// <summary>" · Node", after the name on the row's first line.</summary>

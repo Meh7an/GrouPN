@@ -369,7 +369,7 @@ pub const LINE_SEPARATOR: &str = " · ";
 pub const NAME_SEPARATOR: &str = ", ";
 pub const KIND_NODE: &str = "Node";
 pub const KIND_PHONE: &str = "Phone";
-pub const KIND_ANDROID_PHONE: &str = "Android phone";
+pub const KIND_GROUPN_PHONE: &str = "Phone with GrouPN";
 pub const PRESENCE_ONLINE: &str = "Online";
 pub const PRESENCE_NEVER_SEEN: &str = "Never seen";
 /// A device whose hub does not answer, and that no other hub has online.
@@ -1417,8 +1417,8 @@ pub const ADMIN_MOVE_SAME_ADDRESS: &str = "The peer is at this address already."
 pub const ADMIN_REVOKE: &str = "Revoke…";
 pub const ADMIN_SIGNS_NOTE: &str =
     "Your key signs this change when you confirm, and it is written to the audit log.";
-pub const ADMIN_BUNDLES_INTRO: &str = "A node or an Android phone with GrouPN gets one .groupn \
-                                       bundle, which the phone can also scan as a code; a \
+pub const ADMIN_BUNDLES_INTRO: &str = "A node or a phone with GrouPN gets one .groupn bundle, \
+                                       which the phone can also scan as a code; a \
                                        sing-box phone gets a profile for each profile and exit \
                                        route. They hold the device's keys, so send them only to \
                                        that device.";

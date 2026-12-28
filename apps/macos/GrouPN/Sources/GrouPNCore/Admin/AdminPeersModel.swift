@@ -9,7 +9,7 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
     public var subnets: String
     /// The names an admin gave it besides its own, in their order.
     public var names: [String] = []
-    /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
+    /// A phone that runs GrouPN: its bundle is also shown as a code to scan.
     public var groupnApp = false
 
     public var id: String {
@@ -18,7 +18,7 @@ public struct AdminPeerRow: Sendable, Hashable, Identifiable {
 
     public var kindLabel: String {
         if groupnApp {
-            return Strings.kindAndroidPhone
+            return Strings.kindGrouPNPhone
         }
         return kind == .app ? Strings.kindPhone : Strings.kindNode
     }

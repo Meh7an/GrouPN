@@ -465,7 +465,7 @@ public enum Strings {
     static let nameSeparator = ", "
     static let kindNode = "Node"
     static let kindPhone = "Phone"
-    static let kindAndroidPhone = "Android phone"
+    static let kindGrouPNPhone = "Phone with GrouPN"
     static let presenceOnline = "Online"
     static func presenceOnlineSeen(_ ago: String) -> String { "Online · seen \(ago)" }
     static func presenceLastSeen(_ ago: String) -> String { "Last seen \(ago)" }
@@ -1377,7 +1377,7 @@ public enum Strings {
     static func adminRevoked(_ name: String) -> String { "Revoked \(name)" }
     static func adminPeerOptions(_ name: String) -> String { "More options for \(name)" }
     public static let adminBundlesIntro =
-        "A node or an Android phone with GrouPN gets one .groupn bundle, which the phone can also scan as a code; a sing-box phone gets a profile for each profile and exit route. They hold the device's keys, so send them only to that device."
+        "A node or a phone with GrouPN gets one .groupn bundle, which the phone can also scan as a code; a sing-box phone gets a profile for each profile and exit route. They hold the device's keys, so send them only to that device."
     static func adminBundleSaved(_ name: String) -> String { "Saved the bundle for \(name)" }
     public static let adminShowCode = "Show Code…"
     static func adminCodeTitle(_ name: String) -> String { "Scan this code on \(name)" }

@@ -311,7 +311,7 @@ pub struct FreshHub {
     /// The WireGuard interface's name: `wg0`, or `groupn0` where `wg0` is taken.
     pub interface: String,
     pub reality_port: u16,
-    /// `NAME:node|app|android:HOST`, as `init --peer` takes them.
+    /// `NAME:node|app|android:HOST`, as `init --peer` takes them in every release.
     pub peers: Vec<String>,
     /// OpenSSH public key lines.
     pub admin_keys: Vec<String>,

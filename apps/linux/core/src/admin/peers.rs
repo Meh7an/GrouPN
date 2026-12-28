@@ -21,7 +21,7 @@ pub struct AdminPeerRow {
     pub subnets: String,
     /// The names an admin gave it besides its own, in their order.
     pub names: Vec<PeerName>,
-    /// A phone that runs GrouPN's Android app: its bundle is also shown as a code to scan.
+    /// A phone that runs GrouPN: its bundle is also shown as a code to scan.
     pub groupn_app: bool,
 }
 
@@ -51,7 +51,7 @@ impl AdminPeerRow {
 
     pub fn kind_label(&self) -> &'static str {
         if self.groupn_app {
-            return strings::KIND_ANDROID_PHONE;
+            return strings::KIND_GROUPN_PHONE;
         }
         kind_name(self.kind)
     }

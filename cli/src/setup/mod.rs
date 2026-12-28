@@ -37,8 +37,9 @@ pub struct SetupArgs {
     /// `user@host`.
     destination: String,
     /// A device for a new hub, with its overlay host number (2-254), as `groupn-server init
-    /// --peer` takes it: `laptop:node:2`. Repeat for each device.
-    #[arg(long = "peer", value_name = "NAME:node|app|android:HOST")]
+    /// --peer` takes it: `laptop:node:2`, or `pixel:phone:3` for a phone with GrouPN. Repeat for
+    /// each device.
+    #[arg(long = "peer", value_name = "NAME:node|app|phone:HOST")]
     peers: Vec<String>,
     /// A file holding an OpenSSH public key that may sign admin actions on a new hub.
     #[arg(long = "admin-key", value_name = "FILE")]

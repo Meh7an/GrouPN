@@ -122,9 +122,9 @@ enum Command {
         #[arg(long, default_value_t = init::DEFAULT_APP_MTU)]
         app_mtu: u16,
         /// A device to add, with its overlay host number (2-254): `lab-01:node:2`,
-        /// `phone-03:app:3` for the sing-box app or `phone-04:android:4` for GrouPN's Android
-        /// app. Repeat for each device.
-        #[arg(long = "peer", value_name = "NAME:node|app|android:HOST")]
+        /// `phone-03:app:3` for the sing-box app or `phone-04:phone:4` for a phone with
+        /// GrouPN. Repeat for each device.
+        #[arg(long = "peer", value_name = "NAME:node|app|phone:HOST")]
         peers: Vec<PeerSpec>,
         /// A file holding an OpenSSH public key (ssh-ed25519 or sk-ssh-ed25519@openssh.com)
         /// that may sign admin actions. Repeat for each key.

@@ -66,7 +66,7 @@ pub struct Wanted {
     pub port: Option<u16>,
     /// `--overlay`, for a new hub.
     pub overlay: Option<Overlay>,
-    /// `--peer NAME:node|app|android:HOST`, for a new hub.
+    /// `--peer NAME:node|app|phone:HOST`, for a new hub.
     pub peers: Vec<String>,
     /// OpenSSH public key lines, for a new hub.
     pub admin_keys: Vec<String>,
@@ -177,7 +177,7 @@ impl fmt::Display for Refusal {
                  with --address",
             ),
             Self::NoPeer => {
-                f.write_str("a new hub needs at least one --peer NAME:node|app|android:HOST")
+                f.write_str("a new hub needs at least one --peer NAME:node|app|phone:HOST")
             }
             Self::PortTaken(port) => write!(
                 f,
@@ -560,10 +560,19 @@ fn fresh_hub(
         overlay,
         interface,
         reality_port,
-        peers: wanted.peers.clone(),
+        peers: wanted.peers.iter().map(|peer| for_any_hub(peer)).collect(),
         admin_keys: wanted.admin_keys.clone(),
     };
     Ok((fresh, front))
+}
+
+/// A `--peer` as every release of the hub reads it: those before 0.3.6 know a phone with GrouPN
+/// only as `android`.
+fn for_any_hub(peer: &str) -> String {
+    match peer.split(':').collect::<Vec<_>>()[..] {
+        [name, "phone", host] => format!("{name}:android:{host}"),
+        _ => peer.to_owned(),
+    }
 }
 
 /// The front on 443 when nginx holds it and no `--port` was asked: nginx's stream module
@@ -1372,6 +1381,14 @@ mod tests {
             front: None,
         };
         assert!(firewall(&report, Some(&record), 443).is_empty());
+    }
+
+    #[test]
+    fn test_a_phone_with_groupn_is_named_as_older_hubs_know_it() {
+        assert_eq!(for_any_hub("pixel:phone:3"), "pixel:android:3");
+        for same in ["phone:node:2", "pixel:android:3", "old:app:4", "phone"] {
+            assert_eq!(for_any_hub(same), same);
+        }
     }
 
     #[test]

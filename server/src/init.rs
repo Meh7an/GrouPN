@@ -128,8 +128,8 @@ fn ufw_enabled(host: &impl Host) -> bool {
 /// The directory of the WireGuard config, which only root may enter.
 pub(crate) const WG_DIR: &str = "/etc/wireguard";
 
-/// One `--peer NAME:node|app|android:HOST`: `app` is a sing-box phone, `android` a phone running
-/// GrouPN's Android app.
+/// One `--peer NAME:node|app|phone:HOST`: `app` is a sing-box phone, `phone` a phone running
+/// GrouPN. Releases before 0.3.6 called that `android`, which is still taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeerSpec {
     pub name: PeerName,
@@ -141,11 +141,11 @@ pub struct PeerSpec {
 /// Why a `--peer` value was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum PeerSpecError {
-    #[error("{0:?} is not NAME:node|app|android:HOST, such as lab-01:node:2")]
+    #[error("{0:?} is not NAME:node|app|phone:HOST, such as lab-01:node:2")]
     Shape(String),
     #[error(transparent)]
     Name(ValidationError),
-    #[error("the kind in {0:?} must be node, app or android")]
+    #[error("the kind in {0:?} must be node, app or phone")]
     Kind(String),
     #[error("the host in {text:?}: {reason}")]
     Host { text: String, reason: String },
@@ -165,7 +165,7 @@ impl FromStr for PeerSpec {
         let (kind, phone_app) = match kind {
             "node" => (DeviceKind::Node, PhoneApp::SingBox),
             "app" => (DeviceKind::App, PhoneApp::SingBox),
-            "android" => (DeviceKind::App, PhoneApp::Groupn),
+            "phone" | "android" => (DeviceKind::App, PhoneApp::Groupn),
             _ => return Err(PeerSpecError::Kind(text.to_owned())),
         };
         let host_error = |reason: String| PeerSpecError::Host {
@@ -531,12 +531,12 @@ pub struct WrittenBundle {
 }
 
 impl WrittenBundle {
-    /// The kind as `--peer` spells it: node, app or android.
+    /// The kind as `--peer` spells it: node, app or phone.
     fn label(&self) -> &'static str {
         match (self.kind, self.phone_app) {
             (DeviceKind::Node, _) => "node",
             (DeviceKind::App, PhoneApp::SingBox) => "app",
-            (DeviceKind::App, PhoneApp::Groupn) => "android",
+            (DeviceKind::App, PhoneApp::Groupn) => "phone",
         }
     }
 }
@@ -610,7 +610,7 @@ impl fmt::Display for Left {
 #[derive(Debug, thiserror::Error)]
 pub enum InitError {
     #[error(
-        "at least one --peer NAME:node|app|android:HOST is required, so that a device can join the \
+        "at least one --peer NAME:node|app|phone:HOST is required, so that a device can join the \
          overlay: the admin API is reachable only through it, and nothing on the hub adds a \
          peer afterwards"
     )]
@@ -1211,9 +1211,9 @@ fn summary(options: &Options, done: &Initialized) -> Vec<String> {
                 .to_owned(),
         );
     }
-    if done.bundles.iter().any(|b| b.label() == "android") {
+    if done.bundles.iter().any(|b| b.label() == "phone") {
         lines.push(
-            "for an android phone: open its .groupn file in the GrouPN app, or show its code \
+            "for a phone with GrouPN: open its .groupn file in the GrouPN app, or show its code \
              with groupn admin bundle NAME --qr from a connected computer and scan it"
                 .to_owned(),
         );
@@ -2102,9 +2102,9 @@ mod tests {
     }
 
     #[test]
-    fn test_an_android_phones_bundle_is_one_file_listed_as_android() {
+    fn test_a_groupn_phones_bundle_is_one_file_listed_as_phone() {
         let mut lab = Lab::new();
-        lab.options.peers = vec![spec("phone-04:android:4")];
+        lab.options.peers = vec![spec("phone-04:phone:4")];
         let host = new_hub();
         let (done, lines) = lab.run(&host);
         let done = done.unwrap();
@@ -2116,7 +2116,7 @@ mod tests {
         );
         let file = lab.bundle_path("phone-04.groupn");
         assert_eq!(phone.files, [PathBuf::from(&file)]);
-        assert!(lines.contains(&format!("  phone-04 (android): {file}")));
+        assert!(lines.contains(&format!("  phone-04 (phone): {file}")));
         assert!(
             lines
                 .iter()
@@ -2175,17 +2175,18 @@ mod tests {
         assert_eq!(parsed.host.get(), 12);
         assert_eq!(spec("phone-03:app:254").kind, DeviceKind::App);
         assert_eq!(spec("phone-03:app:254").phone_app, PhoneApp::SingBox);
-        let android = spec("phone-04:android:4");
+        let phone = spec("phone-04:phone:4");
         assert_eq!(
-            (android.kind, android.phone_app),
+            (phone.kind, phone.phone_app),
             (DeviceKind::App, PhoneApp::Groupn)
         );
+        assert_eq!(spec("phone-04:android:4"), phone, "as before 0.3.6");
         for bad in [
             "",
             "lab-01",
             "lab-01:node",
             "lab-01:node:2:x",
-            "lab-01:phone:2",
+            "lab-01:iphone:2",
             "Lab-01:node:2",
             "lab-01:node:x",
             "lab-01:node:256",
