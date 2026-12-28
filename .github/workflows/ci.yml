@@ -185,7 +185,8 @@ jobs:
           cargo test --locked --target aarch64-apple-ios-sim
           -p mobile-core -p router --no-default-features --lib --no-run
 
-      # After everything is compiled: a running simulator leaves the runner little to compile with.
+      # A running simulator leaves the runner so little that compiling beside it, or packing the
+      # cache afterwards, never ended. So it runs for the tests alone.
       - name: Start a simulator
         timeout-minutes: 10
         run: |
@@ -200,6 +201,11 @@ jobs:
         run: >-
           cargo test --locked --target aarch64-apple-ios-sim
           -p mobile-core -p router --no-default-features --lib
+
+      - name: Stop the simulator
+        if: always()
+        timeout-minutes: 5
+        run: xcrun simctl shutdown all
 
   # The server's schema.rs must be what diesel_cli generates from the migrations:
   # --locked-schema fails instead of rewriting it, and redo runs every down.sql and up.sql.
