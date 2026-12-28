@@ -8,7 +8,8 @@ has no agent and runs the agent's core itself, inside Android's VPN:
 | `windows/` | `App/` (the app), `ViewModels/` and `ViewModels.Tests/`, all in `GrouPN.slnx` | C#, WinUI 3, Windows App SDK, .NET 10 |
 | `macos/GrouPN/` | The menu-bar app: `GrouPNCore` (agent client and models) and the `GrouPN` app target | Swift, SwiftUI |
 | `linux/` | `core/` (crate `groupn-linux-core`, no GTK) and `app/` (crate `groupn-linux`) | Rust, gtk4-rs, libadwaita |
-| `android/` | `app/` (the app, a Gradle project) and `core/` (crate `mobile-core`, the agent's core with a userspace WireGuard) | Kotlin, Jetpack Compose; Rust through UniFFI |
+| `android/` | `app/` (the app, a Gradle project) | Kotlin, Jetpack Compose |
+| `mobile-core/` | No app: the crate `mobile-core`, the agent's core with a userspace WireGuard, for the phones' apps | Rust through UniFFI |
 
 The agent clients are generated from `proto/groupn/agent/v1/agent.proto`: at build time in
 `windows/AgentContract/` for C#, and by `generate.sh` into checked-in code in

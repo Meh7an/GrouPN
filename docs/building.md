@@ -109,7 +109,7 @@ It finds the agent the same way as the macOS app.
 
 ### Android
 
-The Gradle project is `apps/android`, beside the `mobile-core` crate in `apps/android/core`. It
+The Gradle project is `apps/android`; the `mobile-core` crate it builds is `apps/mobile-core`. It
 needs JDK 21 (Android Studio's own works), the Android SDK, NDK 28.2.13676358, the Rust targets
 `aarch64-linux-android` and `x86_64-linux-android`, and cargo-ndk 4.1.2. Gradle builds the core's
 `libmobile_core.so`, its Kotlin bindings and the notices itself:
