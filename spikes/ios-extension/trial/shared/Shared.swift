@@ -26,6 +26,8 @@ struct Setup: Codable {
     var depth: UInt32 = 4
     var profile = "lan"
     var secondHub = false
+    /// The folder of the core's state; `early` is the one the messages change while the VPN is off.
+    var state = "core"
 
     private static var url: URL { Trial.folder.appending(path: "setup.json") }
 
@@ -36,6 +38,38 @@ struct Setup: Codable {
     func save() throws {
         try JSONEncoder().encode(self).write(to: Self.url, options: .noFileProtection)
     }
+}
+
+/// How a start before the first unlock waits. Each such start takes the next way, so one restart
+/// of the iPhone tries all three. The file is readable while locked, the probe is not.
+enum EarlyWay: String {
+    /// Says nothing until the unlock, to see when iOS gives up.
+    case hold
+    /// Says "started" at once, without settings.
+    case finish
+    /// Says "started" with an address and no routes.
+    case bare
+
+    private static var url: URL { Trial.folder.appending(path: "early-way.txt") }
+    static var probe: URL { Trial.folder.appending(path: "early-probe.txt") }
+
+    var next: EarlyWay { self == .hold ? .finish : .bare }
+
+    static func read() -> EarlyWay? {
+        (try? String(contentsOf: url, encoding: .utf8)).flatMap(EarlyWay.init)
+    }
+
+    func save() {
+        try? Data(rawValue.utf8).write(to: Self.url, options: .noFileProtection)
+    }
+
+    /// Readies the check: the first way, and a probe with the protection of the core's state.
+    static func arm() throws {
+        try Data("probe".utf8).write(to: probe, options: .completeFileProtectionUntilFirstUserAuthentication)
+        hold.save()
+    }
+
+    static func disarm() { try? Data().write(to: url, options: .noFileProtection) }
 }
 
 struct Command: Codable {

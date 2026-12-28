@@ -29,6 +29,11 @@ struct ContentView: View {
                     button("6. Off with a rule") { await runner.offWithRule() }
                     button("7. Direct path") { await runner.direct() }
                 }
+                Section("Early check, M7.3") {
+                    button("8. Change while off") { await runner.changeWhileOff() }
+                    button("9. Ready for the restart") { await runner.readyForRestart() }
+                    button("10. After the restart") { await runner.afterRestart() }
+                }
                 Section {
                     button("Disconnect") { await runner.disconnect() }
                     button("Remove VPN") { await runner.remove() }

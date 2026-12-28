@@ -29,7 +29,14 @@ final class Bridge: Host, @unchecked Sendable {
     /// stop. The core then gets its descriptor without one.
     func stop() { stopping.withLock { $0 = true } }
 
+    /// Whether the core was opened by a message while the VPN is off, so that no tunnel is to be had.
+    var isOff = false
+
     func openTun(request: TunRequest) -> Int32 {
+        if isOff {
+            TrialLog.add("tunnel", "the core asked for a tunnel while the VPN is off")
+            return -1
+        }
         if stopping.withLock({ $0 }) { return packets == .descriptor ? descriptor() : flow() }
         TrialLog.add(
             "tunnel",

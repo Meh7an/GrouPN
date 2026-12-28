@@ -313,6 +313,70 @@ final class Runner {
         }
     }
 
+    // MARK: - M7.3's early check
+
+    /// Whether a message can open, change and save the core's state while the VPN is off, how long
+    /// that process lives, and whether the next start finds the change.
+    func changeWhileOff() async {
+        await run("change while off") { [self] in
+            guard manager != nil else { throw Failure("install first") }
+            try await setOnDemand(false)
+            try await stop()
+            try await pause(3, "the VPN is off")
+            note("EARLY off, \(state): \(await ask("off", "who"))")
+            note("EARLY write: \(await ask("off", "never 192.0.2.1"))")
+            note("EARLY read: \(await ask("off", "read"))")
+            for seconds in [5, 10, 20, 40, 80] {
+                try await pause(seconds, "how long the extension lives")
+                note("EARLY after \(seconds) s more: \(await ask("off", "who"))")
+            }
+            note("EARLY read again: \(await ask("off", "read"))")
+            note("EARLY always rule: \(await ask("off", "always 192.0.2.2"))")
+            try await pause(5, "with an always rule")
+            note("EARLY after the always rule: \(await ask("off", "read"))")
+
+            for round in 1...3 {
+                do {
+                    try await start(Setup(state: "early"))
+                } catch {
+                    note("EARLY start \(round) FAILED: \(error)")
+                }
+                note("EARLY on \(round), \(state): \(await ask("off", "never 192.0.2.\(10 + round)"))")
+                manager?.connection.stopVPNTunnel()
+                note("EARLY asked during the stop \(round): \(await ask("off", "who"))")
+                try await wait(for: .disconnected, seconds: 20)
+                note("EARLY off again \(round): \(await ask("off", "read"))")
+            }
+
+            let task = UIApplication.shared.beginBackgroundTask()
+            try await pause(12, "LOCK THE IPHONE NOW, unlock it after 20 s")
+            note("EARLY locked \(!UIApplication.shared.isProtectedDataAvailable): \(await ask("off", "never 192.0.2.4"))")
+            note("EARLY close: \(await ask("off", "close"))")
+            UIApplication.shared.endBackgroundTask(task)
+            step = "change while off: done"
+        }
+    }
+
+    func readyForRestart() async {
+        await run("ready for the restart") { [self] in
+            try EarlyWay.arm()
+            try Setup(state: "early").save()
+            try await setOnDemand(true)
+            step = "Restart the iPhone now. Leave it locked for 4 minutes."
+        }
+    }
+
+    func afterRestart() async {
+        await run("after the restart") { [self] in
+            EarlyWay.disarm()
+            note("EARLY after the restart, \(state): \(await ask("off", "read"))")
+            note("EARLY status: \(await ask("status"))")
+            try await setOnDemand(false)
+            try await stop()
+            step = "after the restart: done"
+        }
+    }
+
     /// Points 7 and 9 once more, in LAN and in Full.
     func names() async {
         await run("names") { [self] in

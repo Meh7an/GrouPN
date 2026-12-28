@@ -7,11 +7,12 @@ import os
 /// The trial's Packet Tunnel: the core in the extension, driven by `Setup` and the app's messages.
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     /// The core's calls block, so they stay off the queue iOS calls the provider on.
-    private let work = DispatchQueue(label: "trial.work")
+    let work = DispatchQueue(label: "trial.work")
+    let early = Early()
     private let watch = DispatchQueue(label: "trial.watch")
     private let paths = NWPathMonitor(prohibitedInterfaceTypes: [.other, .loopback])
     private let network = OSAllocatedUnfairLock<PhysicalNetwork?>(uncheckedState: nil)
-    private var core: Core?
+    var core: Core?
     private var bridge: Bridge?
     private var pulse: DispatchSourceTimer?
     private var pressure: DispatchSourceMemoryPressure?
@@ -27,9 +28,19 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             + "\(setup.bufferKiB) KiB x \(setup.maxFlows), chunks \(setup.chunkKiB) KiB x \(setup.depth), second hub \(setup.secondHub), "
             + ProcessInfo.processInfo.operatingSystemVersionString)
         log("before the core: \(Memory.now().text)")
+        log("\(Early.process), \(Early.files())")
         startPulse()
+        if let way = Early.nextWay() {
+            work.async { [self] in startEarly(way, setup, completionHandler) }
+            return
+        }
         work.async { [self] in
             do {
+                if let off = early.core {
+                    off.shutdown()
+                    early.core = nil
+                    log("closed the core of the messages, \(Early.process)")
+                }
                 try startCore(setup)
                 log("started: \(Memory.now().text)")
                 completionHandler(nil)
@@ -41,9 +52,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
-        log("stop, reason \(reason.rawValue), \(Memory.now().text)")
+        log("stop, reason \(reason.rawValue), \(Early.process), \(Memory.now().text)")
         bridge?.stop()
         work.async { [self] in
+            early.waiting?.cancel()
             core?.shutdown()
             core = nil
             paths.cancel()
@@ -83,10 +95,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     // MARK: - The core
 
-    private func startCore(_ setup: Setup) throws {
+    func startCore(_ setup: Setup) throws {
         let bridge = Bridge(provider: self, packets: setup.packets)
         self.bridge = bridge
-        let state = Trial.folder.appending(path: "core")
+        let state = Trial.folder.appending(path: setup.state)
         try FileManager.default.createDirectory(
             at: state, withIntermediateDirectories: true,
             attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -166,6 +178,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private func answer(_ command: Command) -> String {
         if command.name == "memory" { return Memory.now().text }
         if command.name == "ballast" { return grow(by: Int(command.value) ?? 0) }
+        if command.name == "off" { return offCommand(command.value) }
         guard let core else { return "no core" }
         do {
             switch command.name {
@@ -334,7 +347,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
         log("THE LAST RUN DID NOT STOP BY ITSELF. Its last sign: \(last)")
     }
 
-    private func log(_ text: String) { TrialLog.add("tunnel", text) }
+    func log(_ text: String) { TrialLog.add("tunnel", text) }
 }
 
 private final class StatusLog: StatusListener {
