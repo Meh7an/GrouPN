@@ -10,9 +10,15 @@ use ::backend::macos::is_direct_link;
 
 use crate::parts::OverlayInterface;
 
+/// On an iPhone the direct links have no interface of their own.
+#[cfg(target_os = "ios")]
+fn is_direct_link(_name: &str) -> bool {
+    false
+}
+
 /// The interface that holds `address`, as its name and index; `None` when no interface has it.
 /// A LAN direct link holds its hub link's address too and is passed over.
-pub(crate) fn holding(address: Ipv4Addr) -> Option<OverlayInterface> {
+pub fn holding(address: Ipv4Addr) -> Option<OverlayInterface> {
     let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
     // SAFETY: on success `list` is the head of a list that getifaddrs allocated and that stays
     // valid until freeifaddrs.

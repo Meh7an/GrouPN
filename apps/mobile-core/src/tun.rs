@@ -1,8 +1,9 @@
-//! The one VpnService TUN the router and every hub's WireGuard share. One reader thread sends each
-//! overlay's packets to its hub's GotaTun and the rest to the router's stack, so WireGuard keeps
-//! working in modes where the router needs no TUN. Android fixes an interface's addresses and
+//! The phone's one TUN, which the router and every hub's WireGuard share. One reader thread sends
+//! each overlay's packets to its hub's GotaTun and the rest to the router's stack, so WireGuard
+//! keeps working in modes where the router needs no TUN. Android fixes an interface's addresses and
 //! routes at `establish()`, so a change of either asks the app for a new interface and swaps its
-//! descriptor in under the reader and the writers.
+//! descriptor in under the reader and the writers. On iOS the interface stays and takes new
+//! settings; the app gives a descriptor for each request there too.
 //!
 //! The kernel gives a packet into the interface its first address as the source. With one hub
 //! that is the hub's overlay address, as the hub needs. From two hubs up it is the router's fixed
@@ -56,6 +57,10 @@ const DEFAULT_ROUTE: Network = Network {
     address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
     prefix_len: 0,
 };
+
+/// The interface's IPv6 address on iOS, from the range for private networks. Nobody is reached by
+/// it: the router refuses what comes from it.
+const IPV6_ADDRESS: &str = "fd67:726f:7570:6e::1/64";
 
 /// What one hub's WireGuard wants of the interface.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +119,8 @@ struct Wants {
     overlays: BTreeMap<Slot, OverlayWants>,
     router: Option<RouterWants>,
     apps: AppLists,
+    /// The names the router answers beside the peers', or `None` when it answers every name.
+    names: Option<Vec<String>>,
     /// Whether the open interface has the router's address first.
     anchored: bool,
 }
@@ -137,6 +144,7 @@ impl Wants {
             excluded_routes: Vec::new(),
             dns_servers: Vec::new(),
             search_domains: Vec::new(),
+            match_domains: Vec::new(),
             mtu: WIREGUARD_MTU,
             allowed_apps: self.apps.allowed.clone(),
             disallowed_apps: if always_apps {
@@ -169,6 +177,24 @@ impl Wants {
             request.mtu = request.mtu.min(router.tun.mtu);
         }
         Some(request)
+    }
+}
+
+/// Makes `request` say what iOS has to be told and Android does by itself.
+///
+/// iOS routes no network of the interface's own addresses, so the resolver needs a route. It takes
+/// IPv6 routes only beside an IPv6 address (`NEIPv6Settings`), and without them IPv6 would leave
+/// past the router, which is to refuse it. In return iOS can ask the resolver for some `names`
+/// only and leave the others to the network's own.
+fn suit_ios(request: &mut TunRequest, names: Option<&[String]>) {
+    for server in &request.dns_servers {
+        request.routes.push(format!("{server}/32"));
+    }
+    if request.routes.iter().any(|route| route.contains(':')) {
+        request.addresses.push(IPV6_ADDRESS.to_owned());
+    }
+    if let Some(names) = names {
+        request.match_domains = [names, &request.search_domains].concat();
     }
 }
 
@@ -374,11 +400,21 @@ impl Tun {
         self.shared.is_open()
     }
 
-    /// The open interface's name, which changes each time it is replaced.
+    /// The open interface's name, which on Android changes each time it is replaced.
+    #[cfg(not(target_vendor = "apple"))]
     pub fn interface_name(&self) -> Option<String> {
         self.shared
             .current()
             .and_then(|fd| interface_name(fd.as_raw_fd()))
+    }
+
+    /// The open interface's name. The core's descriptor is not the interface itself on iOS, so the
+    /// interface is found by its first address.
+    #[cfg(target_vendor = "apple")]
+    pub fn interface_name(&self) -> Option<String> {
+        let established = lock(&self.shared.established);
+        let (address, _) = established.as_ref()?.addresses.first()?.split_once('/')?;
+        agent::iface::holding(address.parse().ok()?).map(|interface| interface.name)
     }
 
     /// Gives the router its device. The interface changes only when the router's routes come.
@@ -399,6 +435,12 @@ impl Tun {
             tun: Arc::clone(self),
             inbox,
         }
+    }
+
+    /// Notes the names the router answers beside the peers', `None` for every name, for the next
+    /// interface.
+    pub fn set_names(&self, names: Option<Vec<String>>) {
+        lock(&self.wants).names = names;
     }
 
     /// Sets the router's routes, excluded routes and DNS, then makes the interface match. A
@@ -463,7 +505,12 @@ impl Tun {
         let mut established = lock(&self.shared.established);
         let is_open = self.shared.is_open();
         let anchored = wants.overlays.len() > 1 || (wants.anchored && is_open);
-        let request = wants.request(anchored);
+        let mut request = wants.request(anchored);
+        if cfg!(target_os = "ios")
+            && let Some(request) = &mut request
+        {
+            suit_ios(request, wants.names.as_deref());
+        }
         if *established == request && (request.is_none() || is_open) {
             return Ok(());
         }
@@ -672,7 +719,7 @@ fn interface_name(fd: RawFd) -> Option<String> {
     name.to_str().ok().map(str::to_owned)
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
+#[cfg(not(any(target_os = "android", target_os = "linux", target_vendor = "apple")))]
 fn interface_name(_fd: RawFd) -> Option<String> {
     None
 }
@@ -971,9 +1018,13 @@ fn write_packet(fd: RawFd, packet: &[u8]) -> io::Result<()> {
             return Ok(());
         }
         let error = io::Error::last_os_error();
+        // The interface's queue is full: drop the packet rather than end the stack. The pair of
+        // datagram sockets in front of iOS's packets says so with ENOBUFS.
+        if cfg!(target_vendor = "apple") && error.raw_os_error() == Some(libc::ENOBUFS) {
+            return Ok(());
+        }
         match error.kind() {
             io::ErrorKind::Interrupted => continue,
-            // The interface's queue is full: drop the packet rather than end the stack.
             io::ErrorKind::WouldBlock => return Ok(()),
             _ => return Err(error),
         }
@@ -1069,7 +1120,7 @@ mod tests {
                 dns: RouterDns::Asked,
             }),
             apps: AppLists::default(),
-            anchored: false,
+            ..Wants::default()
         };
 
         let request = wants.request(false).unwrap();
@@ -1092,7 +1143,7 @@ mod tests {
                 dns: RouterDns::Asked,
             }),
             apps: AppLists::default(),
-            anchored: false,
+            ..Wants::default()
         };
 
         let request = wants.request(false).unwrap();
@@ -1112,7 +1163,7 @@ mod tests {
                 dns: RouterDns::Searched,
             }),
             apps: AppLists::default(),
-            anchored: false,
+            ..Wants::default()
         };
 
         let request = wants.request(false).unwrap();
@@ -1123,6 +1174,70 @@ mod tests {
         assert_eq!(request.search_domains, ["groupn.internal"]);
         wants.router.as_mut().unwrap().dns = RouterDns::Unused;
         assert!(wants.request(false).unwrap().search_domains.is_empty());
+    }
+
+    fn for_ios(routes: &[&str], dns: RouterDns, names: Option<&[String]>) -> TunRequest {
+        let wants = Wants {
+            overlays: BTreeMap::from([(Slot::FIRST, overlay())]),
+            router: Some(RouterWants {
+                tun: router::TUN,
+                routes: routes.iter().map(|text| network(text)).collect(),
+                excluded: Vec::new(),
+                dns,
+            }),
+            ..Wants::default()
+        };
+        let mut request = wants.request(false).unwrap();
+        suit_ios(&mut request, names);
+        request
+    }
+
+    #[test]
+    fn test_ios_in_lan_routes_the_resolver_and_asks_it_for_the_peers_names_alone() {
+        let request = for_ios(&[], RouterDns::Searched, Some(&[]));
+
+        assert_eq!(request.addresses, ["10.66.0.202/24", "198.19.0.1/30"]);
+        assert_eq!(request.routes, ["10.66.0.0/24", "198.19.0.2/32"]);
+        assert_eq!(request.match_domains, ["groupn.internal"]);
+    }
+
+    #[test]
+    fn test_ios_asks_the_resolver_for_the_rules_names_beside_the_peers() {
+        let names = ["example.com".to_owned()];
+
+        let request = for_ios(&["198.18.0.0/16"], RouterDns::Searched, Some(&names));
+
+        assert_eq!(request.match_domains, ["example.com", "groupn.internal"]);
+        assert!(request.addresses.iter().all(|text| !text.contains(':')));
+    }
+
+    #[test]
+    fn test_ios_in_full_takes_ipv6_into_the_interface_and_every_name() {
+        let routes = ["0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"];
+
+        let request = for_ios(&routes, RouterDns::Searched, None);
+
+        assert_eq!(request.addresses.last().unwrap(), IPV6_ADDRESS);
+        for route in ["::/1", "8000::/1", "198.19.0.2/32"] {
+            assert!(request.routes.contains(&route.to_owned()), "{route}");
+        }
+        assert!(request.match_domains.is_empty());
+    }
+
+    #[cfg(target_vendor = "apple")]
+    #[test]
+    fn test_a_full_datagram_queue_drops_the_packet() {
+        let (near, _far) = std::os::unix::net::UnixDatagram::pair().unwrap();
+        near.set_nonblocking(true).unwrap();
+        let mut full = false;
+        for _ in 0..10_000 {
+            full |= near
+                .send(&[0; 1000])
+                .is_err_and(|error| error.raw_os_error() == Some(libc::ENOBUFS));
+        }
+
+        assert!(full, "the queue has an end, and says ENOBUFS there");
+        write_packet(near.as_raw_fd(), &[0; 1000]).unwrap();
     }
 
     #[test]
@@ -1139,7 +1254,7 @@ mod tests {
                 allowed: vec!["com.example.mail".to_owned()],
                 disallowed: vec!["com.example.bank".to_owned()],
             },
-            anchored: false,
+            ..Wants::default()
         };
 
         let request = wants.request(false).unwrap();
@@ -1159,7 +1274,7 @@ mod tests {
                 allowed: Vec::new(),
                 disallowed: vec!["com.example.bank".to_owned()],
             },
-            anchored: false,
+            ..Wants::default()
         };
 
         let request = wants.request(false).unwrap();

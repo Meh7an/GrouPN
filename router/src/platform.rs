@@ -362,6 +362,12 @@ pub trait Platform: Send + Sync + 'static {
         PeerNaming::Router
     }
 
+    /// Whether this process has memory for one more flow. A platform that ends a process for its
+    /// memory says no in time; it must answer at once, since every new flow asks.
+    fn has_room(&self) -> bool {
+        true
+    }
+
     /// Whether the platform marks an application's traffic itself, by the groups in
     /// [`NetworkConfig::app_marks`] (Linux). A plan's *always* application rule then needs the TUN
     /// up in every mode, since the marked traffic is routed into it, and the platform's

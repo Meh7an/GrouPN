@@ -21,7 +21,7 @@ use crate::platform::Protector;
 
 /// The transport, whose dials to the hub `VpnService.protect` keeps outside the VPN.
 ///
-/// Adapter rules would replace that bind with one per adapter; until Android has an adapter
+/// Adapter rules would replace that bind with one per adapter; until a phone has an adapter
 /// source the agent never asks, and a request is refused here so `protect` always holds.
 #[derive(Debug, Clone)]
 pub struct ProtectedTransport {
@@ -74,7 +74,7 @@ impl Transport for ProtectedTransport {
         if let Some(index) = index {
             warn!(
                 index,
-                "adapter binding is not supported on Android; dials stay protected"
+                "adapter binding is not supported on a phone; dials stay protected"
             );
         }
     }
@@ -90,12 +90,12 @@ impl Transport for ProtectedTransport {
     }
 }
 
-/// Whether wgframe's loopback port is free. Android lists no other app's sockets, so a port
+/// Whether wgframe's loopback port is free. A phone lists no other app's sockets, so a port
 /// taken is reported as this core's own; wgframe's bind then says whether it really was.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct AndroidProbe;
+pub struct PhoneProbe;
 
-impl SystemProbe for AndroidProbe {
+impl SystemProbe for PhoneProbe {
     async fn udp_port(&self, port: u16) -> PortHealth {
         match UdpSocket::bind((Ipv4Addr::LOCALHOST, port)) {
             Ok(_) => PortHealth::NotListening,
@@ -113,8 +113,8 @@ mod tests {
         let held = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = held.local_addr().unwrap().port();
 
-        assert_eq!(AndroidProbe.udp_port(port).await, PortHealth::Listening);
+        assert_eq!(PhoneProbe.udp_port(port).await, PortHealth::Listening);
         drop(held);
-        assert_eq!(AndroidProbe.udp_port(port).await, PortHealth::NotListening);
+        assert_eq!(PhoneProbe.udp_port(port).await, PortHealth::NotListening);
     }
 }

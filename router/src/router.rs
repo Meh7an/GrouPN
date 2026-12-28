@@ -51,23 +51,44 @@ pub const TUN: TunConfig = TunConfig {
 const TCP_BUFFER: usize = 256 * 1024;
 /// TCP connections open at once; SYNs past them are dropped.
 pub const MAX_TCP_FLOWS: usize = 2048;
+const MAX_UDP_FLOWS: usize = 512;
 const PACKET_QUEUE: usize = 1024;
 
-/// How much memory the stack may take: each TCP flow holds `tcp_buffer` bytes in each direction
-/// from its first segment, so the worst case is `2 * tcp_buffer * max_flows`.
+/// How much memory the flows may take. The worst case for TCP is [`Limits::flow_bytes`] for each of
+/// `max_flows`: connections that nobody reads while their peers keep sending.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
+    /// Each TCP flow's buffer in the stack, one for each direction.
     pub tcp_buffer: usize,
     /// TCP connections open at once; SYNs past them are dropped.
     pub max_flows: usize,
+    /// The largest piece of a TCP flow's stream moved between the stack and its task at once.
+    pub piece: usize,
+    /// Pieces waiting between the two, for each direction.
+    pub pieces: usize,
+    /// UDP flows open at once; a new one past them replaces the oldest.
+    pub max_udp_flows: usize,
+    /// Datagrams waiting for each UDP flow's task.
+    pub udp_queue: usize,
 }
 
 impl Limits {
-    /// A desktop's: 256 KiB and 2048 flows, about 1 GiB at worst.
+    /// A desktop's: almost 3 MiB for a TCP flow at worst, and 2048 of them.
     pub const DESKTOP: Self = Self {
         tcp_buffer: TCP_BUFFER,
         max_flows: MAX_TCP_FLOWS,
+        piece: 128 * 1024,
+        pieces: 8,
+        max_udp_flows: MAX_UDP_FLOWS,
+        udp_queue: 64,
     };
+
+    /// What one TCP flow holds at most: the stack's buffers, the waiting pieces, and beside them
+    /// one that is read, one half taken by the stack and one half written.
+    #[must_use]
+    pub const fn flow_bytes(&self) -> usize {
+        2 * self.tcp_buffer + (2 * self.pieces + 3) * self.piece
+    }
 }
 
 /// How much a closing TUN takes with it.
@@ -172,7 +193,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
         }
     }
 
-    /// Caps the stack's memory at `limits` from the next TUN it opens.
+    /// Caps the flows' memory at `limits` from the next TUN it opens.
     #[must_use]
     pub fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;
@@ -315,6 +336,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
             mtu: usize::from(TUN.mtu),
             resolver: TUN.resolver,
             prefix_len: TUN.prefix_len,
+            limits: self.limits,
         };
         let dispatcher = Dispatcher {
             core: Arc::clone(&self.core),
@@ -325,8 +347,7 @@ impl<P: Platform, E: Exit> Router<P, E> {
             mtu: usize::from(TUN.mtu),
             address: TUN.resolver,
             prefix_len: TUN.prefix_len,
-            tcp_buffer: self.limits.tcp_buffer,
-            max_flows: self.limits.max_flows,
+            limits: self.limits,
         };
         let stop = Arc::new(AtomicBool::new(false));
         let guard = EndGuard {

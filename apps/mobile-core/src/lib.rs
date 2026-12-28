@@ -1,11 +1,12 @@
-//! The GrouPN agent inside Android's `VpnService`, for the Kotlin app through UniFFI (M4.1).
+//! The GrouPN agent inside a phone's VPN, for the Android and iOS apps through UniFFI: Android's
+//! `VpnService` (M4.1) and iOS's packet tunnel extension (v0.3 M7.3).
 //!
-//! The agent's own state machine runs here unchanged ([`agent::Agent`]); this crate supplies its
-//! Android parts: one VpnService TUN that the router and every hub's GotaTun share ([`tun`]), the
-//! address swap that lets several hubs share it ([`flows`]), the router's platform with `protect`
-//! ([`platform`]), GotaTun as WireGuard ([`wireguard`]), and the transport kept outside the VPN
-//! ([`transport`]). The app implements [`Host`] and drives a [`Core`]; the status reaches it
-//! through a [`StatusListener`], the logs through [`Host::log`].
+//! The agent's own state machine runs here unchanged ([`agent::Agent`]); this crate supplies the
+//! phone's parts: one TUN that the router and every hub's GotaTun share ([`tun`]), the address
+//! swap that lets several hubs share it ([`flows`]), the router's platform ([`platform`]), GotaTun
+//! as WireGuard ([`wireguard`]), and the transport kept outside the VPN ([`transport`]).
+//! The app implements [`Host`] and drives a [`Core`]; the status reaches it through a
+//! [`StatusListener`], the logs through [`Host::log`].
 #![cfg(unix)]
 
 mod bundle;
@@ -60,12 +61,14 @@ const WORKERS: usize = 2;
 /// What the app does for the core.
 #[uniffi::export(with_foreign)]
 pub trait Host: Send + Sync {
-    /// `VpnService.protect(fd)`: whether the socket now bypasses the VPN.
+    /// `VpnService.protect(fd)`: whether the socket now bypasses the VPN. On iOS the extension's
+    /// sockets do so by themselves.
     fn protect(&self, fd: i32) -> bool;
 
     /// Establishes the VPN interface `request` describes and returns its descriptor, detached so
-    /// the core owns and closes it; a negative value when Android refused. Each call replaces
-    /// the interface before it, which the core closes once the new one is in use.
+    /// the core owns and closes it; a negative value when the system refused. Each call replaces
+    /// the interface before it, which the core closes once the new one is in use. One read or write
+    /// of the descriptor is one packet.
     fn open_tun(&self, request: TunRequest) -> i32;
 
     /// One line for the app's log.
@@ -90,6 +93,11 @@ pub struct TunRequest {
     pub dns_servers: Vec<String>,
     /// The zones a bare name is looked up in (`addSearchDomain`).
     pub search_domains: Vec<String>,
+    /// The only names, with their subdomains, the servers are to be asked for
+    /// (`NEDNSSettings.matchDomains`); empty for every name, as always on Android, which cannot
+    /// choose.
+    #[uniffi(default = [])]
+    pub match_domains: Vec<String>,
     pub mtu: u16,
     /// Only these packages use the VPN (`addAllowedApplication`, with the app itself); when
     /// empty, every package but `disallowed_apps` does.

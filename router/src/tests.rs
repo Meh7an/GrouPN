@@ -26,9 +26,7 @@ use tokio::{
 };
 
 use crate::{
-    AppFailure, AppPaths, Error, Event, Marking, Router, TUN, Toward,
-    core::MAX_UDP_FLOWS,
-    dns,
+    AppFailure, AppPaths, Error, Event, Limits, Marking, Router, TUN, Toward, dns,
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
     net::Target,
     packet,
@@ -93,12 +91,16 @@ struct Rig {
 
 impl Rig {
     async fn new() -> Self {
+        Self::with_limits(Limits::DESKTOP).await
+    }
+
+    async fn with_limits(limits: Limits) -> Self {
         let platform = Arc::new(FakePlatform::default());
         platform.set_resolver(resolver().await);
         let exit = FakeExit::default();
         let (sender, events) = mpsc::channel(4);
         Self {
-            router: Router::new(Arc::clone(&platform), exit.clone(), sender),
+            router: Router::new(Arc::clone(&platform), exit.clone(), sender).with_limits(limits),
             platform,
             exit,
             events,
@@ -708,17 +710,58 @@ async fn test_oversized_datagrams_are_dropped_and_counted() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_udp_flows_past_the_limit_replace_the_oldest() {
-    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
-    let host = rig.platform.host();
-    let public = SocketAddrV4::new(PUBLIC, rig.port);
-    for port in 0..=MAX_UDP_FLOWS {
-        let port = 10_000 + u16::try_from(port).unwrap();
-        assert!(host.datagram(port, public, b"ping").is_some());
-    }
+    for most in [Limits::DESKTOP.max_udp_flows, 3] {
+        let rig = Rig::with_limits(Limits {
+            max_udp_flows: most,
+            ..Limits::DESKTOP
+        })
+        .await;
+        let plan = plan(&sample(), Mode::Full, TunnelState::Up);
+        rig.router.apply(&plan).await.unwrap();
+        let host = rig.platform.host();
+        let public = SocketAddrV4::new(PUBLIC, rig.port);
+        for port in 0..=most {
+            let port = 10_000 + u16::try_from(port).unwrap();
+            assert!(host.datagram(port, public, b"ping").is_some());
+        }
 
+        let evicted = rig.router.core().counters.evicted.load(Ordering::Relaxed);
+        assert_eq!(evicted, 1, "{most} at most");
+        assert_eq!(rig.exit.targets().len(), most + 1);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_without_room_open_flows_go_on_and_new_ones_wait() {
+    let rig = Rig::applied(&plan(&sample(), Mode::Full, TunnelState::Up)).await;
+    let mut host = rig.platform.host();
+    let public = SocketAddrV4::new(PUBLIC, rig.port);
+    let reply = Rig::vpn_reply(b"ping");
+    let open = host.connect(public);
+    assert_eq!(
+        host.exchange(open, b"ping", reply.len()),
+        Outcome::Data(reply)
+    );
+    assert!(host.datagram(4001, public, b"ping").is_some());
+
+    rig.platform.full.store(true, Ordering::Relaxed);
+    let refused = host.connect(public);
+    let started = std::time::Instant::now();
+    while started.elapsed() < SHORT {
+        host.step();
+    }
+    assert!(!host.socket(refused).may_send());
+    assert_eq!(
+        host.exchange(open, b"more", 4),
+        Outcome::Data(b"more".to_vec())
+    );
+    assert!(host.datagram(4002, public, b"ping").is_some());
     let evicted = rig.router.core().counters.evicted.load(Ordering::Relaxed);
-    assert_eq!(evicted, 1);
-    assert_eq!(rig.exit.targets().len(), MAX_UDP_FLOWS + 1);
+    assert_eq!(evicted, 1, "a new UDP flow takes the oldest one's place");
+
+    // The client sends its SYN again by itself.
+    rig.platform.full.store(false, Ordering::Relaxed);
+    host.until(|host| host.socket(refused).may_send().then_some(()));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

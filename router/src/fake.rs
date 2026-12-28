@@ -493,6 +493,8 @@ pub struct FakePlatform {
     pub overlay_binds: AtomicU32,
     /// Makes [`Platform::bind_overlay`] fail.
     pub refuse_overlay: AtomicBool,
+    /// Makes [`Platform::has_room`] say no.
+    pub full: AtomicBool,
     /// What [`Platform::marks_apps`] answers.
     pub marks_apps: AtomicBool,
     /// What [`Platform::peer_naming`] answers, when not through the router.
@@ -620,6 +622,10 @@ impl Platform for Arc<FakePlatform> {
 
     fn owners(&self) -> &dyn FlowOwners {
         &self.owners
+    }
+
+    fn has_room(&self) -> bool {
+        !self.full.load(Ordering::Relaxed)
     }
 
     fn marks_apps(&self) -> bool {

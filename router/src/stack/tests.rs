@@ -10,14 +10,18 @@ use std::{
 };
 
 use smoltcp::socket::tcp;
-use tokio::sync::mpsc;
+use tokio::{io::AsyncWriteExt, sync::mpsc, time::timeout};
 
-use super::{Config, Dispatch, Engine, Stats, flow::Ends, parse_syn, pump_down, run};
+use super::{
+    Config, Dispatch, Engine, Stats,
+    flow::{self, Ends},
+    parse_syn, pump_down, run,
+};
 use crate::{
-    fake::{Host, MemoryTun, STALL_LIMIT, TCP_BUFFER, Wire, WireWaker, receive_all},
+    fake::{Host, MemoryTun, STALL_LIMIT, Wire, WireWaker, receive_all},
     packet,
     platform::Wake,
-    router::TUN,
+    router::{Limits, TUN},
 };
 
 const SERVICE: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 1);
@@ -62,10 +66,10 @@ struct Rig {
 
 impl Rig {
     fn start(target: Option<SocketAddr>) -> Self {
-        Self::with_limit(target, 16)
+        Self::with_limits(target, Limits::DESKTOP)
     }
 
-    fn with_limit(target: Option<SocketAddr>, max_flows: usize) -> Self {
+    fn with_limits(target: Option<SocketAddr>, limits: Limits) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -74,7 +78,7 @@ impl Rig {
         let to_stack = Arc::new(Wire::default());
         let to_host = Arc::new(Wire::default());
         let stop = Arc::new(AtomicBool::new(false));
-        let config = config(max_flows);
+        let config = config(limits);
         let dispatch = Arc::new(ToTarget {
             target,
             runtime: runtime.handle().clone(),
@@ -116,14 +120,40 @@ impl Rig {
     }
 }
 
-fn config(max_flows: usize) -> Config {
+fn config(limits: Limits) -> Config {
     Config {
         mtu: MTU,
         address: TUN.resolver,
         prefix_len: TUN.prefix_len,
-        tcp_buffer: TCP_BUFFER,
-        max_flows,
+        limits,
     }
+}
+
+/// Limits as small as a phone's, or smaller, so that every flow meets them.
+const TIGHT: Limits = Limits {
+    tcp_buffer: 8 * 1024,
+    piece: 4 * 1024,
+    pieces: 2,
+    ..Limits::DESKTOP
+};
+
+#[tokio::test]
+async fn test_flow_nobody_reads_holds_no_more_than_its_limits_say() {
+    let waker: Arc<dyn Wake> = Arc::new(WireWaker(Arc::default()));
+    let (mut bridge, ends) = flow::pair(&waker, &TIGHT);
+    let (near, mut far) = tokio::io::duplex(TIGHT.piece);
+    let carrying = tokio::spawn(ends.carry(near, Vec::new()));
+
+    let mut taken = 0;
+    while let Ok(sent) = timeout(Duration::from_millis(300), far.write(&[7; 64])).await {
+        taken += sent.unwrap();
+    }
+
+    // The waiting pieces, the one read last, and what the pipe itself holds.
+    assert!(taken <= (TIGHT.pieces + 2) * TIGHT.piece, "took {taken}");
+    let first = bridge.down.recv().await.unwrap();
+    assert!(first.len() <= TIGHT.piece);
+    carrying.abort();
 }
 
 fn service(port: u16) -> SocketAddrV4 {
@@ -136,6 +166,12 @@ fn pattern(len: usize) -> Vec<u8> {
 
 #[test]
 fn test_stack_forwarded_flow_carries_both_directions_and_closes() {
+    for limits in [Limits::DESKTOP, TIGHT] {
+        carry_both_directions(limits);
+    }
+}
+
+fn carry_both_directions(limits: Limits) {
     const UP_BYTES: usize = 3 * 1024 * 1024;
     const DOWN_BYTES: usize = 2 * 1024 * 1024;
     let target = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -148,7 +184,7 @@ fn test_stack_forwarded_flow_carries_both_directions_and_closes() {
         stream.shutdown(Shutdown::Write).unwrap();
         received
     });
-    let mut rig = Rig::start(Some(target_addr));
+    let mut rig = Rig::with_limits(Some(target_addr), limits);
     let handle = rig.host.connect(service(PORT));
     let upload = pattern(UP_BYTES);
     let mut sent = 0;
@@ -263,7 +299,7 @@ fn test_stack_flow_refused_after_the_reset_check_is_reset_not_closed() {
         to_host: Arc::clone(&to_host),
     };
     let waker: Arc<dyn Wake> = Arc::new(WireWaker(Arc::clone(&to_stack)));
-    let mut engine = Engine::new(&config(16), waker);
+    let mut engine = Engine::new(&config(Limits::DESKTOP), waker);
     let dispatch = Keep::default();
     let (_tx, mut injected) = mpsc::channel(1);
     let mut host = Host::new(to_stack, to_host, MTU);
@@ -289,7 +325,11 @@ fn test_stack_flow_refused_after_the_reset_check_is_reset_not_closed() {
 #[test]
 fn test_stack_drops_connections_past_its_limit() {
     let target = TcpListener::bind("127.0.0.1:0").unwrap();
-    let mut rig = Rig::with_limit(Some(target.local_addr().unwrap()), 1);
+    let limits = Limits {
+        max_flows: 1,
+        ..Limits::DESKTOP
+    };
+    let mut rig = Rig::with_limits(Some(target.local_addr().unwrap()), limits);
     let first = rig.host.connect(service(PORT));
     rig.host
         .until(|host| host.socket(first).may_send().then_some(()));

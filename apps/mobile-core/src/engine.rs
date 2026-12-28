@@ -1,4 +1,4 @@
-//! The agent on Android's parts, served by the agent's own [`AgentService`] as the desktop apps
+//! The agent on the phone's parts, served by the agent's own [`AgentService`] as the desktop apps
 //! are, without its RPC server: the saved state in the app's private folder, the sync with the
 //! companion, peers, services, addresses and rules.
 
@@ -43,18 +43,42 @@ use crate::{
     },
     logging,
     names::PeerNameList,
-    platform::{AndroidPlatform, Inside, Physical, Protector},
-    transport::{AndroidProbe, ProtectedTransport},
+    platform::{Inside, PhonePlatform, Physical, Protector},
+    transport::{PhoneProbe, ProtectedTransport},
     tun::{AppLists, Tun},
     wireguard::GotaTun,
 };
 
-/// The phone's stack: 128 KiB each way and 512 flows, 128 MiB at worst. Its flows face apps
-/// over the TUN, a sub-millisecond path, so the smaller window costs little throughput.
-const PHONE_LIMITS: Limits = Limits {
+/// An Android phone's flows: 128 KiB each way and 512 of them. They face apps over the TUN, a
+/// sub-millisecond path, so the smaller window costs little throughput. At worst, with nobody
+/// reading any of them, they take over 1 GiB.
+const ANDROID_LIMITS: Limits = Limits {
     tcp_buffer: 128 * 1024,
     max_flows: 512,
+    ..Limits::DESKTOP
 };
+
+/// An iPhone's flows. iOS ends the extension at 50 MiB, and at rest the core takes about 5; the
+/// smaller pieces cost no speed on an iPhone 15 Pro Max (v0.3 M7.2).
+const IOS_LIMITS: Limits = Limits {
+    tcp_buffer: 64 * 1024,
+    max_flows: 128,
+    piece: 16 * 1024,
+    pieces: 4,
+    max_udp_flows: 128,
+    udp_queue: 32,
+};
+
+const PHONE_LIMITS: Limits = if cfg!(target_os = "ios") {
+    IOS_LIMITS
+} else {
+    ANDROID_LIMITS
+};
+
+/// Whether the system lets the VPN take or leave applications. iOS does so on managed devices
+/// only.
+const TAKES_APPS: bool = !cfg!(target_os = "ios");
+
 const EVENT_QUEUE: usize = 16;
 /// How long the agent may take to take the tunnel down at shutdown.
 const STOP_WAIT: Duration = Duration::from_secs(10);
@@ -128,7 +152,7 @@ impl Engine {
         let (transport_events, transport_received) = mpsc::channel(EVENT_QUEUE);
         let client = Client::new(Some(transport_events));
         let (router_events, router_received) = mpsc::channel(EVENT_QUEUE);
-        let platform = AndroidPlatform::new(
+        let platform = PhonePlatform::new(
             Arc::clone(&tun),
             Arc::clone(&protector),
             Arc::clone(&inside),
@@ -140,7 +164,11 @@ impl Engine {
         let settings = Settings {
             apps: AppRuleSupport {
                 platform: AppPlatform::Linux,
-                enforcement: AppEnforcement::Exact,
+                enforcement: if TAKES_APPS {
+                    AppEnforcement::Exact
+                } else {
+                    AppEnforcement::NotYet
+                },
                 needs_capture: false,
             },
             adapter_enforcement: AdapterEnforcement::NotYet,
@@ -153,7 +181,7 @@ impl Engine {
                 transport: ProtectedTransport::new(client, Arc::clone(&protector)),
                 router,
                 tunnel: tunnel(),
-                probe: AndroidProbe,
+                probe: PhoneProbe,
                 clock: SystemClock,
             },
             settings,
@@ -451,6 +479,11 @@ impl Engine {
     /// Makes `packages` the only application rules, all in `list`: VpnService takes one list,
     /// so the other list's applications go.
     pub async fn set_apps(&self, list: RuleList, packages: &[String]) -> Result<(), CoreError> {
+        if !TAKES_APPS {
+            return Err(CoreError::Invalid {
+                reason: "iOS lets no app choose which applications use its VPN".to_owned(),
+            });
+        }
         let rules = packages
             .iter()
             .map(|package| parse_rule(package, false, true))
@@ -472,7 +505,8 @@ impl Engine {
 
     /// Adds a rules file's rules to the lists. Where the file leaves applications in both lists,
     /// the *never* ones are skipped: VpnService takes one list. An application under a hub's
-    /// section is kept without the hub, which VpnService cannot tell apart.
+    /// section is kept without the hub, which VpnService cannot tell apart. iOS takes none, so all
+    /// of them are skipped there.
     pub async fn import_rules(&self, content: &[u8]) -> Result<RulesImport, CoreError> {
         let service = self.service()?;
         let names = service
@@ -484,12 +518,8 @@ impl Engine {
         let result = service
             .edit_rules(|rules| {
                 let import = rules.import_with(content, &names);
+                let dropped = drop_apps(rules, TAKES_APPS);
                 let unhubbed = drop_app_hubs(rules);
-                let dropped = if has_apps(rules, RuleListKind::Always) {
-                    remove_apps(rules, RuleListKind::Never)
-                } else {
-                    Vec::new()
-                };
                 Ok((import, dropped, unhubbed))
             })
             .await;
@@ -746,6 +776,35 @@ fn no_rule(rule: &RoutingRule) -> CoreError {
     }
 }
 
+/// The application rules an import could not keep, by package name.
+#[derive(Debug, Default)]
+struct DroppedApps {
+    always: Vec<String>,
+    never: Vec<String>,
+    /// What the app is told of each, as of a line that was not read.
+    reason: &'static str,
+}
+
+/// Removes the application rules the system's VPN cannot follow: all of them when it takes no
+/// applications, or the *never* ones beside *always* ones, since VpnService takes one list.
+fn drop_apps(rules: &mut RuleLists, takes_apps: bool) -> DroppedApps {
+    if !takes_apps {
+        return DroppedApps {
+            always: remove_apps(rules, RuleListKind::Always),
+            never: remove_apps(rules, RuleListKind::Never),
+            reason: "NoAppRules",
+        };
+    }
+    if !has_apps(rules, RuleListKind::Always) {
+        return DroppedApps::default();
+    }
+    DroppedApps {
+        always: Vec::new(),
+        never: remove_apps(rules, RuleListKind::Never),
+        reason: "OneAppList",
+    }
+}
+
 /// Takes the hub off every application rule that names one, and returns their package names.
 fn drop_app_hubs(rules: &mut RuleLists) -> Vec<String> {
     let named: Vec<RoutingRule> = rules
@@ -808,8 +867,8 @@ fn app_lists(rules: &RuleLists) -> AppLists {
     }
 }
 
-/// What an import took, with the *never* applications it dropped reported at their lines.
-fn rules_import(import: RuleImport, dropped: &[String], content: &[u8]) -> RulesImport {
+/// What an import took, with the applications it dropped reported at their lines.
+fn rules_import(import: RuleImport, dropped: &DroppedApps, content: &[u8]) -> RulesImport {
     let text = String::from_utf8_lossy(content);
     let mut skipped: Vec<SkippedRule> = import
         .skipped
@@ -820,7 +879,7 @@ fn rules_import(import: RuleImport, dropped: &[String], content: &[u8]) -> Rules
             reason: format!("{:?}", line.reason),
         })
         .collect();
-    for package in dropped {
+    for package in dropped.always.iter().chain(&dropped.never) {
         let wanted = format!("{}{package}", shared::APP_RULE_PREFIX);
         let line = text
             .lines()
@@ -830,14 +889,14 @@ fn rules_import(import: RuleImport, dropped: &[String], content: &[u8]) -> Rules
         skipped.push(SkippedRule {
             line,
             text: wanted,
-            reason: "OneAppList".to_owned(),
+            reason: dropped.reason.to_owned(),
         });
     }
     skipped.sort_by_key(|rule| rule.line);
-    let never_dropped = u32::try_from(dropped.len()).unwrap_or(u32::MAX);
+    let count = |packages: &[String]| u32::try_from(packages.len()).unwrap_or(u32::MAX);
     RulesImport {
-        always: import.added.always,
-        never: import.added.never.saturating_sub(never_dropped),
+        always: import.added.always.saturating_sub(count(&dropped.always)),
+        never: import.added.never.saturating_sub(count(&dropped.never)),
         skipped,
         apps_without_hub: Vec::new(),
     }
@@ -1137,6 +1196,7 @@ mod tests {
         engine.shutdown().await;
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_an_imported_app_loses_its_hub_and_the_import_says_so() {
         let state = tempfile::tempdir().unwrap();
@@ -1196,6 +1256,28 @@ mod tests {
         assert_eq!(after[0].value, "203.0.113.7");
     }
 
+    #[cfg(target_os = "ios")]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn test_ios_keeps_no_app_rules() {
+        let state = tempfile::tempdir().unwrap();
+        let engine = started(&state).await;
+
+        let chosen = engine
+            .set_apps(RuleList::Never, &["com.discord".to_owned()])
+            .await;
+        let import = engine
+            .import_rules(b"[never]\napp:com.discord\nexample.com\n")
+            .await
+            .unwrap();
+        let rules = engine.rules().await.unwrap();
+        engine.shutdown().await;
+
+        assert!(matches!(chosen, Err(CoreError::Invalid { .. })));
+        assert_eq!((import.never, import.skipped.len()), (1, 1));
+        assert!(rules.iter().all(|rule| !rule.app));
+    }
+
+    #[cfg(not(target_os = "ios"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_apps_live_in_one_list_at_a_time() {
         let state = tempfile::tempdir().unwrap();
@@ -1229,6 +1311,7 @@ mod tests {
         assert!(lists.disallowed.is_empty());
     }
 
+    #[cfg(not(target_os = "ios"))]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn test_import_with_apps_in_both_lists_keeps_the_always_ones() {
         let state = tempfile::tempdir().unwrap();
@@ -1250,6 +1333,41 @@ mod tests {
             (4, "app:com.discord")
         );
         assert_eq!(rules.iter().filter(|rule| rule.app).count(), 1);
+    }
+
+    #[test]
+    fn test_import_where_the_vpn_takes_no_apps_leaves_them_out_and_says_so() {
+        let content = b"[always]\napp:org.mozilla.firefox\nexample.org\n[never]\napp:com.discord\n";
+        let mut rules = RuleLists::new();
+        let import = rules.import(content);
+
+        let dropped = drop_apps(&mut rules, false);
+        let import = rules_import(import, &dropped, content);
+
+        assert_eq!((import.always, import.never), (1, 0));
+        let skipped: Vec<_> = import
+            .skipped
+            .iter()
+            .map(|rule| (rule.line, rule.text.as_str(), rule.reason.as_str()))
+            .collect();
+        assert_eq!(
+            skipped,
+            [
+                (2, "app:org.mozilla.firefox", "NoAppRules"),
+                (5, "app:com.discord", "NoAppRules"),
+            ]
+        );
+        assert_eq!(records(&rules).len(), 1);
+    }
+
+    #[test]
+    fn test_an_iphones_tcp_flows_fit_the_extension_at_their_worst() {
+        const EXTENSION: usize = 50 * 1024 * 1024;
+        const AT_REST: usize = 5 * 1024 * 1024;
+
+        let worst = IOS_LIMITS.max_flows * IOS_LIMITS.flow_bytes();
+
+        assert!(AT_REST + worst < EXTENSION, "{worst} bytes of flows");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -32,7 +32,7 @@ use crate::{
     owner::{self, FlowKey},
     packet::{self, Datagram},
     platform::{Platform, Wake},
-    router::Event,
+    router::{Event, Limits},
     sniff::{self, QuicSniffer, STREAM_LIMIT, Sniff},
     stack::{Dispatch, flow::Ends},
     table::{Flow, Flows, Owner, Subject, Table},
@@ -43,8 +43,6 @@ const SNIFF_WAIT: Duration = Duration::from_millis(300);
 /// How long a UDP flow waits for more client Initials while its QUIC SNI is incomplete.
 const QUIC_WAIT: Duration = Duration::from_millis(150);
 pub const UDP_IDLE: Duration = Duration::from_secs(60);
-pub const MAX_UDP_FLOWS: usize = 512;
-const UDP_QUEUE: usize = 64;
 const DNS_PORT: u16 = 53;
 /// How long a DNS client may keep a TCP connection without asking.
 const DNS_IDLE: Duration = Duration::from_secs(10);
@@ -59,6 +57,7 @@ pub struct Link {
     /// The stack's address on the TUN, where the router's resolver answers.
     pub resolver: Ipv4Addr,
     pub prefix_len: u8,
+    pub limits: Limits,
 }
 
 impl Link {
@@ -198,7 +197,8 @@ impl<P: Platform, E: Exit> Dispatcher<P, E> {
             return;
         };
         let key = (source, destination);
-        let Some((id, queue, activity)) = self.core.enqueue(key, datagram.payload) else {
+        let opened = self.core.enqueue(&self.link.limits, key, datagram.payload);
+        let Some((id, queue, activity)) = opened else {
             return;
         };
         let core = Arc::clone(&self.core);
@@ -259,6 +259,10 @@ impl<P: Platform, E: Exit> Dispatch for Dispatcher<P, E> {
             }
             _ => true,
         }
+    }
+
+    fn has_room(&self) -> bool {
+        self.core.platform.has_room()
     }
 }
 
@@ -723,8 +727,10 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 
     /// Queues a datagram on its flow. A new flow's id, queue and activity come back for its task.
+    /// Where the platform has no room for one more, it takes the place of the oldest.
     fn enqueue(
         &self,
+        limits: &Limits,
         key: SessionKey,
         payload: &[u8],
     ) -> Option<(u64, mpsc::Receiver<Vec<u8>>, Arc<Activity>)> {
@@ -734,17 +740,15 @@ impl<P: Platform, E: Exit> Core<P, E> {
             let _ = session.queue.try_send(payload.to_vec());
             return None;
         }
-        if sessions.len() >= MAX_UDP_FLOWS {
+        if sessions.len() >= limits.max_udp_flows || !self.platform.has_room() {
             let oldest = sessions
                 .iter()
                 .min_by_key(|(_, session)| session.activity.at())
-                .map(|(key, _)| *key);
-            if let Some(oldest) = oldest {
-                sessions.remove(&oldest);
-                self.counters.evicted.fetch_add(1, Ordering::Relaxed);
-            }
+                .map(|(key, _)| *key)?;
+            sessions.remove(&oldest);
+            self.counters.evicted.fetch_add(1, Ordering::Relaxed);
         }
-        let (queue, received) = mpsc::channel(UDP_QUEUE);
+        let (queue, received) = mpsc::channel(limits.udp_queue);
         let _ = queue.try_send(payload.to_vec());
         let id = self.next_session.fetch_add(1, Ordering::Relaxed);
         let activity = Arc::new(Activity::new());

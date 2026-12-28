@@ -1,8 +1,11 @@
-//! What the router needs from Android: the shared TUN, `VpnService.protect` for every socket it
-//! keeps outside the VPN, and the physical network as the app reads it.
+//! What the router needs from the phone: the shared TUN, every socket it keeps outside the VPN
+//! (`VpnService.protect` on Android; iOS does it by itself), and the physical network as the app
+//! reads it.
 
-#[cfg(any(target_os = "android", target_os = "linux"))]
+#[cfg(any(target_os = "android", target_os = "linux", target_vendor = "apple"))]
 use std::ffi::CString;
+#[cfg(target_vendor = "apple")]
+use std::num::NonZeroU32;
 use std::{
     fmt, io,
     net::{IpAddr, SocketAddr},
@@ -59,8 +62,9 @@ impl Protector {
     }
 }
 
-/// Keeps a socket inside the VPN while Android replaces its interface: the VPN's routes are
-/// missing for a moment then, and what the socket sends would leave outside.
+/// Keeps a socket inside the VPN. While Android replaces its interface the VPN's routes are
+/// missing for a moment, and what the socket sends would leave outside; on iOS the extension's own
+/// sockets leave outside always, unless they are bound to its interface.
 pub struct Inside {
     tun: Arc<Tun>,
 }
@@ -70,8 +74,8 @@ impl Inside {
         Self { tun }
     }
 
-    /// Binds `socket` to the open interface, or guards it where the kernel is older than 5.7 and
-    /// lets no app do that.
+    /// Binds `socket` to the open interface, or guards it where Android's kernel is older than 5.7
+    /// and lets no app do that.
     ///
     /// # Errors
     /// Fails while no interface is open and when the socket can be neither bound nor guarded.
@@ -213,8 +217,8 @@ impl FlowOwners for AllowedOwners {
     }
 }
 
-/// The router's platform on Android.
-pub struct AndroidPlatform {
+/// The router's platform on a phone.
+pub struct PhonePlatform {
     tun: Arc<Tun>,
     protector: Arc<Protector>,
     inside: Arc<Inside>,
@@ -224,15 +228,15 @@ pub struct AndroidPlatform {
     overlay: RwLock<Option<Slot>>,
 }
 
-impl fmt::Debug for AndroidPlatform {
+impl fmt::Debug for PhonePlatform {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("AndroidPlatform")
+        f.debug_struct("PhonePlatform")
             .field("physical", &self.physical)
             .finish_non_exhaustive()
     }
 }
 
-impl AndroidPlatform {
+impl PhonePlatform {
     pub fn new(
         tun: Arc<Tun>,
         protector: Arc<Protector>,
@@ -250,7 +254,7 @@ impl AndroidPlatform {
     }
 }
 
-impl Platform for AndroidPlatform {
+impl Platform for PhonePlatform {
     type Device = RouterDevice;
 
     async fn open(&self, tun: &TunConfig) -> io::Result<RouterDevice> {
@@ -269,6 +273,11 @@ impl Platform for AndroidPlatform {
             DnsCapture::None => RouterDns::Unused,
             DnsCapture::Names(_) | DnsCapture::All => RouterDns::Asked,
         };
+        self.tun.set_names(match &wanted.dns {
+            DnsCapture::None => Some(Vec::new()),
+            DnsCapture::Names(names) => Some(names.clone()),
+            DnsCapture::All => None,
+        });
         self.tun.set_router_network(
             wanted.tun_routes.clone(),
             wanted.excluded_routes.clone(),
@@ -315,6 +324,10 @@ impl Platform for AndroidPlatform {
         true
     }
 
+    fn has_room(&self) -> bool {
+        has_memory_for_a_flow()
+    }
+
     fn resolvers(&self) -> Vec<SocketAddr> {
         self.physical
             .resolvers
@@ -328,7 +341,7 @@ impl Platform for AndroidPlatform {
     }
 }
 
-impl OverlayPlatform for AndroidPlatform {
+impl OverlayPlatform for PhonePlatform {
     /// Takes the selected hub's slot, which its interface has for an index; [`Tun`] knows the
     /// address of each.
     fn set_overlay_interface(&self, interface: Option<OverlayInterface>) {
@@ -343,9 +356,38 @@ fn bind_device(socket: &Socket, interface: &str) -> io::Result<()> {
     socket.bind_device(Some(interface.as_bytes()))
 }
 
-#[cfg(not(any(target_os = "android", target_os = "linux")))]
+#[cfg(target_vendor = "apple")]
+fn bind_device(socket: &Socket, interface: &str) -> io::Result<()> {
+    let name = CString::new(interface)?;
+    // SAFETY: `name` ends with a zero and lives across the call.
+    let index = unsafe { libc::if_nametoindex(name.as_ptr()) };
+    let index = NonZeroU32::new(index).ok_or_else(io::Error::last_os_error)?;
+    socket.bind_device_by_index_v4(Some(index))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "linux", target_vendor = "apple")))]
 fn bind_device(_socket: &Socket, _interface: &str) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
+}
+
+/// iOS ends a VPN extension at 50 MiB, with no word to it (measured on iOS 27.2.1). What is left
+/// of that has to hold what the open flows still take, so new ones wait below this.
+#[cfg(target_os = "ios")]
+const MEMORY_KEPT: usize = 10 * 1024 * 1024;
+
+#[cfg(target_os = "ios")]
+fn has_memory_for_a_flow() -> bool {
+    unsafe extern "C" {
+        /// `<os/proc.h>`: what this process may still take, 0 where iOS sets no limit.
+        safe fn os_proc_available_memory() -> usize;
+    }
+    let left = os_proc_available_memory();
+    left == 0 || left >= MEMORY_KEPT
+}
+
+#[cfg(not(target_os = "ios"))]
+fn has_memory_for_a_flow() -> bool {
+    true
 }
 
 /// Makes `socket` hear only `interface`, and send only where no gateway is in between, as on the

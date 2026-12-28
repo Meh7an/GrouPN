@@ -11,13 +11,7 @@ use tokio::{
     sync::mpsc,
 };
 
-use crate::platform::Wake;
-
-/// The largest piece of a stream moved through a channel at once.
-pub const CHUNK: usize = 128 * 1024;
-
-/// Pieces in flight per direction; with [`CHUNK`] this bounds a flow's buffering at 1 MiB.
-const CHANNEL_DEPTH: usize = 8;
+use crate::{platform::Wake, router::Limits};
 
 /// The stack thread's end of one flow's channels.
 #[derive(Debug)]
@@ -43,6 +37,8 @@ pub struct Ends {
     up_blocked: Arc<AtomicBool>,
     reset: Arc<AtomicBool>,
     waker: Arc<dyn Wake>,
+    /// The largest piece read from the target at once.
+    piece: usize,
 }
 
 impl std::fmt::Debug for Ends {
@@ -51,9 +47,9 @@ impl std::fmt::Debug for Ends {
     }
 }
 
-pub fn pair(waker: &Arc<dyn Wake>) -> (Bridge, Ends) {
-    let (up_tx, up_rx) = mpsc::channel(CHANNEL_DEPTH);
-    let (down_tx, down_rx) = mpsc::channel(CHANNEL_DEPTH);
+pub fn pair(waker: &Arc<dyn Wake>, limits: &Limits) -> (Bridge, Ends) {
+    let (up_tx, up_rx) = mpsc::channel(limits.pieces);
+    let (down_tx, down_rx) = mpsc::channel(limits.pieces);
     let up_blocked = Arc::new(AtomicBool::new(false));
     let reset = Arc::new(AtomicBool::new(false));
     let bridge = Bridge {
@@ -70,6 +66,7 @@ pub fn pair(waker: &Arc<dyn Wake>) -> (Bridge, Ends) {
         up_blocked,
         reset,
         waker: Arc::clone(waker),
+        piece: limits.piece,
     };
     (bridge, ends)
 }
@@ -137,6 +134,7 @@ impl Ends {
             return Ok(());
         };
         let waker = Arc::clone(&self.waker);
+        let piece = self.piece;
         let up_resetter = self.resetter();
         let down_resetter = self.resetter();
         let upload = async {
@@ -157,7 +155,7 @@ impl Ends {
         // while the client keeps its own side open and the upload waits on it.
         let download = async move {
             loop {
-                let mut chunk = Vec::with_capacity(CHUNK);
+                let mut chunk = Vec::with_capacity(piece);
                 // The reset is set while the channel is open, or the stack could send a FIN first.
                 let read = reader.read_buf(&mut chunk).await;
                 if read.inspect_err(|_| down_resetter.reset())? == 0

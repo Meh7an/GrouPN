@@ -31,8 +31,8 @@ mod exit;
 #[cfg(test)]
 mod fake;
 mod identity;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod iface;
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+pub mod iface;
 #[cfg(target_os = "linux")]
 mod linux;
 mod logs;

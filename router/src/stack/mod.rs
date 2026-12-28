@@ -35,9 +35,12 @@ use tokio::sync::mpsc::{
 
 use self::{
     device::QueueDevice,
-    flow::{Bridge, CHUNK, Ends},
+    flow::{Bridge, Ends},
 };
-use crate::platform::{PacketIo, Wake};
+use crate::{
+    platform::{PacketIo, Wake},
+    router::Limits,
+};
 
 /// Packets read from the TUN per turn before smoltcp runs.
 const BATCH: usize = 64;
@@ -45,7 +48,7 @@ const BATCH: usize = 64;
 /// A listener whose SYN went to another listener for the same endpoint is dropped after this.
 const LISTEN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Where the stack hands its flows. Both calls run on the stack thread and must not block.
+/// Where the stack hands its flows. Every call runs on the stack thread and must not block.
 pub trait Dispatch: Send + Sync {
     /// A client's TCP connection from `client` to `target` is established; `ends` carries its
     /// bytes.
@@ -53,6 +56,11 @@ pub trait Dispatch: Send + Sync {
 
     /// Offers a packet before the stack sees it; `true` when the router took it.
     fn packet(&self, packet: &[u8]) -> bool;
+
+    /// Whether there is memory for one more connection; its SYN is dropped otherwise.
+    fn has_room(&self) -> bool {
+        true
+    }
 }
 
 /// How the stack answers on the TUN.
@@ -62,10 +70,7 @@ pub struct Config {
     /// The stack's own address on the TUN's subnet; the OS side holds another one.
     pub address: Ipv4Addr,
     pub prefix_len: u8,
-    /// Receive and send buffer size of each TCP socket in the stack.
-    pub tcp_buffer: usize,
-    /// SYNs past this many connections are dropped.
-    pub max_flows: usize,
+    pub limits: Limits,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -120,8 +125,7 @@ struct Flow {
 }
 
 struct Engine {
-    tcp_buffer: usize,
-    max_flows: usize,
+    limits: Limits,
     waker: Arc<dyn Wake>,
     device: QueueDevice,
     iface: Interface,
@@ -156,8 +160,7 @@ impl Engine {
                 .expect("a new interface has room for one address");
         });
         Self {
-            tcp_buffer: config.tcp_buffer,
-            max_flows: config.max_flows,
+            limits: config.limits,
             waker,
             device,
             iface,
@@ -213,8 +216,11 @@ impl Engine {
                         self.device.recycle(buf);
                         continue;
                     }
-                    self.admit(&buf[..len]);
-                    self.device.push_rx(buf, len);
+                    if self.admit(&buf[..len], dispatch) {
+                        self.device.push_rx(buf, len);
+                    } else {
+                        self.device.recycle(buf);
+                    }
                 }
                 Ok(None) => {
                     self.device.recycle(buf);
@@ -231,25 +237,27 @@ impl Engine {
         Ok(read)
     }
 
-    /// Opens a listener for a SYN, so smoltcp accepts the connection for its destination.
-    fn admit(&mut self, packet: &[u8]) {
+    /// Opens a listener for a SYN, so smoltcp accepts the connection for its destination. Returns
+    /// whether smoltcp is to see `packet`: it would reset a SYN there is no room for, whose client
+    /// tries again by itself when nothing answers.
+    fn admit(&mut self, packet: &[u8], dispatch: &dyn Dispatch) -> bool {
         let Some(tuple) = parse_syn(packet) else {
-            return;
+            return true;
         };
         if self.by_tuple.contains_key(&tuple) {
-            return;
+            return true;
         }
-        if self.flows.len() >= self.max_flows {
+        if self.flows.len() >= self.limits.max_flows || !dispatch.has_room() {
             self.stats.flows_dropped += 1;
-            return;
+            return false;
         }
         let mut socket = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; self.tcp_buffer]),
-            tcp::SocketBuffer::new(vec![0; self.tcp_buffer]),
+            tcp::SocketBuffer::new(vec![0; self.limits.tcp_buffer]),
+            tcp::SocketBuffer::new(vec![0; self.limits.tcp_buffer]),
         );
         socket.set_nagle_enabled(false);
         if socket.listen(tuple.local).is_err() {
-            return;
+            return true;
         }
         let handle = self.sockets.add(socket);
         self.by_tuple.insert(tuple, handle);
@@ -261,6 +269,7 @@ impl Engine {
                 bridge: None,
             },
         );
+        true
     }
 
     /// Moves bytes between each connected socket and its flow's channels; true if any moved.
@@ -271,6 +280,7 @@ impl Engine {
             by_tuple,
             waker,
             stats,
+            limits,
             ..
         } = self;
         let mut moved = false;
@@ -282,7 +292,7 @@ impl Engine {
                 }
                 claim_tuple(by_tuple, &mut flow.tuple, handle, socket);
                 stats.flows_opened += 1;
-                let (bridge, ends) = flow::pair(waker);
+                let (bridge, ends) = flow::pair(waker, limits);
                 flow.bridge = Some(bridge);
                 dispatch.tcp(flow.tuple.remote, flow.tuple.local, ends);
             }
@@ -294,7 +304,7 @@ impl Engine {
                 moved = true;
                 continue;
             }
-            moved |= pump_up(socket, bridge);
+            moved |= pump_up(socket, bridge, limits.piece);
             moved |= pump_down(socket, bridge);
         }
         moved
@@ -442,8 +452,8 @@ fn room<'a>(up: &'a mpsc::Sender<Vec<u8>>, blocked: &AtomicBool) -> Room<'a> {
     }
 }
 
-/// Client to target: socket receive buffer into the upload channel.
-fn pump_up(socket: &mut tcp::Socket, bridge: &mut Bridge) -> bool {
+/// Client to target: socket receive buffer into the upload channel, in pieces of `piece` bytes.
+fn pump_up(socket: &mut tcp::Socket, bridge: &mut Bridge, piece: usize) -> bool {
     let mut moved = false;
     while socket.can_recv() {
         let Some(up) = bridge.up.as_ref() else {
@@ -451,7 +461,7 @@ fn pump_up(socket: &mut tcp::Socket, bridge: &mut Bridge) -> bool {
         };
         match room(up, &bridge.up_blocked) {
             Room::Ready(permit) => {
-                permit.send(drain(socket, CHUNK));
+                permit.send(drain(socket, piece));
                 moved = true;
                 continue;
             }

@@ -43,6 +43,7 @@ use crate::{
 const PHONE_LIMITS: Limits = Limits {
     tcp_buffer: 128 * 1024,
     max_flows: 512,
+    ..Limits::DESKTOP
 };
 const EVENT_QUEUE: usize = 16;
 /// How long the agent may take to take the tunnel down at shutdown.
