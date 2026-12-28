@@ -521,7 +521,11 @@ impl Tun {
         wants.anchored = anchored && fd.is_some();
         self.shared.swap_flows(wants.anchored);
         self.shared.install(fd);
+        let closed = established.is_some() && request.is_none();
         *established = request;
+        if closed {
+            self.host.close_tun();
+        }
         Ok(())
     }
 
@@ -1036,6 +1040,7 @@ mod tests {
     use std::{
         io::{Read, Write},
         os::{fd::IntoRawFd, unix::net::UnixStream},
+        sync::atomic::AtomicU32,
     };
 
     use super::*;
@@ -1046,6 +1051,7 @@ mod tests {
     #[derive(Default)]
     struct FakeHost {
         opened: Mutex<Vec<(TunRequest, UnixStream)>>,
+        closed: AtomicU32,
         refuse: AtomicBool,
     }
 
@@ -1080,6 +1086,10 @@ mod tests {
             far.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             lock(&self.opened).push((request, far));
             near.into_raw_fd()
+        }
+
+        fn close_tun(&self) {
+            self.closed.fetch_add(1, Ordering::Relaxed);
         }
 
         fn log(&self, _level: LogLevel, _target: String, _message: String) {}
@@ -1376,9 +1386,12 @@ mod tests {
         tun.set_overlay(Slot::FIRST, Some((overlay(), to_wireguard)))
             .unwrap();
 
+        assert_eq!(host.closed.load(Ordering::Relaxed), 0);
+        tun.set_overlay(Slot::FIRST, None).unwrap();
         tun.set_overlay(Slot::FIRST, None).unwrap();
 
         assert!(!tun.shared.is_open());
+        assert_eq!(host.closed.load(Ordering::Relaxed), 1);
         assert_eq!(tun.overlay_address(Slot::FIRST), None);
     }
 

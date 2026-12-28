@@ -15,7 +15,8 @@ use contract::{AgentError, v1};
 use overlay_core::Mode;
 use shared::{
     AccessLevel, AgentStatus, ClientProfile, ConnectionState, DomainMatch, Exit, ExitFailure,
-    HubProfile, Profile, ProfileId, RoutingRule, Selection, WgPublicKey, tunnel::Slot,
+    HubProfile, Profile, ProfileId, RoutingRule, RuleListKind, Selection, WgPublicKey,
+    tunnel::Slot,
 };
 use tempfile::TempDir;
 use tokio::{
@@ -104,6 +105,10 @@ impl Lab {
 
     /// Starts an agent on `state`, from what `left` says the run before handed over.
     async fn start(state: TempDir, left: Left, tunnel: Arc<FakeTunnel>) -> Self {
+        Self::start_as(false, state, left, tunnel).await
+    }
+
+    async fn start_as(resting: bool, state: TempDir, left: Left, tunnel: Arc<FakeTunnel>) -> Self {
         let transport = Arc::new(FakeTransport::default());
         let router = Arc::new(FakeRouter::default());
         let parts = Parts {
@@ -116,6 +121,7 @@ impl Lab {
         let settings = Settings {
             frame_listen: SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
             apps: NOT_ENFORCED,
+            resting,
             ..Settings::default()
         };
         let (agent, handle) = Agent::new(parts, settings);
@@ -539,6 +545,34 @@ async fn test_a_switch_while_held_connects_neither_side() {
     lab.service.connect_with(None).await.unwrap();
     lab.handle.hold_profiles(false).await.unwrap();
     lab.until(both_connected).await;
+}
+
+#[tokio::test]
+async fn test_a_resting_agent_takes_every_change_and_connects_nothing() {
+    let lab = Lab::two_hubs().await;
+    lab.always_via("example.org", "oracle").await;
+    let (state, _) = lab.stop().await;
+    let tunnel = Arc::new(FakeTunnel::default());
+
+    let lab = Lab::start_as(true, state, Left::default(), tunnel).await;
+    lab.always_via("example.com", "dehost").await;
+    lab.service.rename_profile("oracle", "cloud").await.unwrap();
+    lab.service.select_profile("cloud").await.unwrap();
+    lab.service.disconnect_profile("dehost").await.unwrap();
+    let refused = lab.service.connect_with(None).await;
+
+    assert!(refused.is_err());
+    let hubs = lab.saved().hubs();
+    assert_eq!(hubs[0].name.as_str(), "cloud");
+    assert_eq!((hubs[0].connected, hubs[1].connected), (true, false));
+    assert_eq!(lab.saved().rules.list(RuleListKind::Always).len(), 2);
+    let status = lab.status();
+    assert_eq!(status.connection, ConnectionState::Off);
+    assert_eq!(status.profiles[1].connection, ConnectionState::Off);
+    assert!(lab.transport.connects().is_empty());
+    assert!(lab.transport.fresh_ones().is_empty());
+    assert!(lab.router.plans().is_empty());
+    assert_eq!(lab.tunnel.ups(), 0);
 }
 
 #[tokio::test]

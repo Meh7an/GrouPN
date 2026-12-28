@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1.0.105"
+chacha20poly1305 = { version = "0.11.0", features = ["zeroize"], optional = true }
 contract = { version = "0.1.0", path = "../contract" }
 http-body-util = "0.1.5"
 hyper = { version = "1.13.0", features = ["client", "http1"] }
@@ -52,3 +53,7 @@ backend = { version = "0.1.0", path = "../backend" }
 
 [target."cfg(unix)".dependencies]
 libc = "0.2.191"
+
+[features]
+# The state file encrypted with a key from outside. Only the iPhone's core asks for it.
+sealed-state = ["dep:chacha20poly1305"]

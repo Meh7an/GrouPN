@@ -134,6 +134,8 @@ mod tests {
             -1
         }
 
+        fn close_tun(&self) {}
+
         fn log(&self, level: LogLevel, _target: String, message: String) {
             self.0.lock().unwrap().push((level, message));
         }

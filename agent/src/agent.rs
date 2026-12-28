@@ -111,6 +111,9 @@ pub struct Settings {
     /// How far this agent enforces adapter rules, which the status reports; the OS's constant
     /// unless its adapters could not be read.
     pub adapter_enforcement: AdapterEnforcement,
+    /// Whether the agent takes every change and connects nothing, not even for *always* rules or
+    /// kept services: an iPhone changes its state while its VPN is off (v0.3 M7.3).
+    pub resting: bool,
 }
 
 impl Default for Settings {
@@ -121,6 +124,7 @@ impl Default for Settings {
             frame_stall_timeout: Duration::from_secs(15),
             apps: AppRuleSupport::current(),
             adapter_enforcement: current_enforcement(),
+            resting: false,
         }
     }
 }
@@ -1414,6 +1418,9 @@ where
     }
 
     async fn connect(&mut self, selection: Option<Selection>) -> Result<(), Error> {
+        if self.settings.resting {
+            return Err(Error::Resting);
+        }
         let profile = self.state.profile.as_ref().ok_or(Error::NoProfile)?;
         let selection = selection.or(self.state.selection).ok_or(Error::NoProfile)?;
         check_exit(profile, selection.exit)?;
@@ -1520,6 +1527,9 @@ where
     /// kept WireGuard goes down, and where one is the tunnel stays up for its pin alone. A rule
     /// that names another profile keeps that profile's exit, not this one.
     async fn sync_off(&mut self) -> Result<(), Error> {
+        if self.settings.resting {
+            return Ok(());
+        }
         let kept = !self.pins(Mode::Off).is_empty();
         if !kept {
             self.overlay_down().await;
@@ -2308,6 +2318,9 @@ where
     }
 
     async fn apply_plan(&mut self, mode: Mode) -> Result<(), Error> {
+        if self.settings.resting {
+            return Ok(());
+        }
         let Some(profile) = &self.state.profile else {
             return Ok(());
         };

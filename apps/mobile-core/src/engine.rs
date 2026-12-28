@@ -3,7 +3,6 @@
 //! companion, peers, services, addresses and rules.
 
 use std::{
-    path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock},
     time::Duration,
 };
@@ -16,7 +15,7 @@ use agent::{
     parts::SystemClock,
     relay_events, relay_network_changes, relay_router_events,
     resume::Left,
-    store::{Imported, Store},
+    store::{Imported, Saved, Store},
 };
 use router::{Limits, socket2::SockRef};
 use shared::{
@@ -98,6 +97,7 @@ pub struct Engine {
     running: Mutex<Option<JoinHandle<()>>>,
     physical: Arc<Physical>,
     tun: Arc<Tun>,
+    store: Store,
 }
 
 /// The tasks of the LAN direct path.
@@ -138,13 +138,30 @@ impl DirectPath {
 }
 
 impl Engine {
-    /// Builds the parts, starts the agent off, gives it the saved hubs and rules, and starts the
-    /// sync, which waits until the overlay is up. Every hub stays off, those the user left on
-    /// too, until the VpnService runs and calls [`Engine::release_hubs`].
+    /// [`Engine::run`] with the state in `state_dir`.
     ///
     /// # Errors
-    /// Returns why the TUN's reader could not start or the saved state could not be read.
-    pub async fn start(state_dir: PathBuf, host: Arc<dyn Host>) -> Result<Self, CoreError> {
+    /// As [`Engine::run`], and when the saved state could not be read.
+    #[cfg(test)]
+    async fn start(state_dir: std::path::PathBuf, host: Arc<dyn Host>) -> Result<Self, CoreError> {
+        let store = Store::in_dir(&state_dir);
+        let saved = store.load()?;
+        Self::run(store, saved, false, host).await
+    }
+
+    /// Builds the parts, starts the agent off, gives it the hubs and rules `saved` in `store`,
+    /// and starts the sync, which waits until the overlay is up. Every hub stays off, those the
+    /// user left on too, until the VpnService runs and calls [`Engine::release_hubs`]. A
+    /// `resting` one only changes and saves the state: it dials no hub and asks for no interface.
+    ///
+    /// # Errors
+    /// Returns why the TUN's reader could not start.
+    pub async fn run(
+        store: Store,
+        saved: Saved,
+        resting: bool,
+        host: Arc<dyn Host>,
+    ) -> Result<Self, CoreError> {
         let protector = Arc::new(Protector::new(Arc::clone(&host)));
         let tun = Tun::new(host)?;
         let inside = Arc::new(Inside::new(Arc::clone(&tun)));
@@ -172,6 +189,7 @@ impl Engine {
                 needs_capture: false,
             },
             adapter_enforcement: AdapterEnforcement::NotYet,
+            resting,
             ..Settings::default()
         };
         let frame_listen = settings.frame_listen;
@@ -192,8 +210,6 @@ impl Engine {
         tokio::spawn(relay_router_events(router_received, handle.signals()));
         tokio::spawn(relay_network_changes(network_changes, handle.signals()));
 
-        let store = Store::in_dir(&state_dir);
-        let saved = store.load()?;
         if let Err(error) = tun.set_apps(app_lists(&saved.rules)) {
             warn!(%error, "the saved application lists were refused");
         }
@@ -217,7 +233,7 @@ impl Engine {
             warn!(%error, "the saved state was refused");
         }
         handle.hold_profiles(true).await?;
-        let service = AgentService::embedded(handle.clone(), store, saved)
+        let service = AgentService::embedded(handle.clone(), store.clone(), saved)
             .with_companion(
                 Companion::default().within(move |socket| inside.keep(&SockRef::from(socket))),
             )
@@ -239,7 +255,22 @@ impl Engine {
             running: Mutex::new(Some(running)),
             physical,
             tun,
+            store,
         })
+    }
+
+    /// Whether the last change is on the disk: the agent makes a change it could not save all the
+    /// same, and it would be gone at the next start.
+    ///
+    /// # Errors
+    /// [`CoreError::Failed`] with why it is not.
+    pub fn check_saved(&self) -> Result<(), CoreError> {
+        match self.store.failure() {
+            None => Ok(()),
+            Some(reason) => Err(CoreError::Failed {
+                reason: format!("the change could not be saved: {reason}"),
+            }),
+        }
     }
 
     pub async fn import(
@@ -903,7 +934,7 @@ fn rules_import(import: RuleImport, dropped: &DroppedApps, content: &[u8]) -> Ru
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::{
         net::Ipv4Addr,
         os::{fd::IntoRawFd, unix::net::UnixStream},
@@ -920,7 +951,7 @@ mod tests {
     };
 
     /// A GrouPN phone's bundle with the REALITY exit only, as in the agent's tests.
-    fn phone_bundle() -> Vec<u8> {
+    pub fn phone_bundle() -> Vec<u8> {
         bundle_for(PhoneApp::Groupn)
     }
 
@@ -932,7 +963,7 @@ mod tests {
     }
 
     /// The same phone's bundle from another hub, on 10.67.0.0/24.
-    fn second_bundle() -> Vec<u8> {
+    pub fn second_bundle() -> Vec<u8> {
         let mut profile = profile_for(PhoneApp::Groupn);
         profile.server.wg_public_key = format!("{}VVU=", "VVVV".repeat(10)).parse().unwrap();
         profile.lan_routes = vec!["10.67.0.0/24".parse().unwrap()];
@@ -985,6 +1016,8 @@ mod tests {
             -1
         }
 
+        fn close_tun(&self) {}
+
         fn log(&self, _level: LogLevel, _target: String, _message: String) {}
     }
 
@@ -1005,6 +1038,8 @@ mod tests {
             self.far_ends.lock().unwrap().push(far);
             near.into_raw_fd()
         }
+
+        fn close_tun(&self) {}
 
         fn log(&self, _level: LogLevel, _target: String, _message: String) {}
     }

@@ -50,6 +50,8 @@ pub mod resume;
 mod routes;
 mod routing;
 mod rpc;
+#[cfg(feature = "sealed-state")]
+pub mod seal;
 mod serve;
 pub mod start_wait;
 pub mod store;

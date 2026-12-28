@@ -33,6 +33,7 @@ use std::{
     io::{self, Write},
     num::NonZeroU16,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use contract::BundleHub;
@@ -59,6 +60,10 @@ const STATE_FORMAT_PREVIOUS: &str = "groupn-agent-state/1";
 
 /// The state file's name inside the agent's state folder.
 pub const STATE_FILE: &str = "agent.json";
+
+/// The encrypted state file's name.
+#[cfg(feature = "sealed-state")]
+pub const SEALED_STATE_FILE: &str = "state.sealed";
 
 /// The peers and services as the server last listed them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,10 +497,13 @@ impl Default for Saved {
     }
 }
 
-/// The state file.
+/// The state file. Clones share what the last save came to.
 #[derive(Debug, Clone)]
 pub struct Store {
     path: PathBuf,
+    #[cfg(feature = "sealed-state")]
+    seal: Option<crate::seal::Seal>,
+    failure: Arc<Mutex<Option<String>>>,
 }
 
 impl Store {
@@ -503,12 +511,56 @@ impl Store {
     pub fn in_dir(dir: &Path) -> Self {
         Self {
             path: dir.join(STATE_FILE),
+            #[cfg(feature = "sealed-state")]
+            seal: None,
+            failure: Arc::default(),
+        }
+    }
+
+    /// The state file in `dir`, encrypted with `seal`. One that does not open is left as it is:
+    /// [`Store::load`] fails with [`io::ErrorKind::InvalidData`] then, and starts nothing anew.
+    #[cfg(feature = "sealed-state")]
+    pub fn sealed_in(dir: &Path, seal: crate::seal::Seal) -> Self {
+        Self {
+            path: dir.join(SEALED_STATE_FILE),
+            seal: Some(seal),
+            failure: Arc::default(),
         }
     }
 
     /// The file's path.
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Why the last save failed; `None` when what was saved last is on the disk.
+    pub fn failure(&self) -> Option<String> {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    #[cfg(feature = "sealed-state")]
+    fn load_sealed(&self, seal: &crate::seal::Seal) -> io::Result<Saved> {
+        let file = match fs::read(&self.path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Saved::new_device());
+            }
+            Err(error) => return Err(error),
+        };
+        let refused = |reason: String| io::Error::new(io::ErrorKind::InvalidData, reason);
+        let text = seal
+            .open(&file)
+            .map_err(|error| refused(error.to_string()))?;
+        let saved: Saved =
+            serde_json::from_slice(&text).map_err(|error| refused(error.to_string()))?;
+        if saved.format == STATE_FORMAT {
+            Ok(saved)
+        } else {
+            Err(refused(format!("its format is {:?}", saved.format)))
+        }
     }
 
     /// Reads the saved state; a missing file is a new device's first run, unless a damaged one
@@ -520,6 +572,10 @@ impl Store {
     /// # Errors
     /// Returns the OS error when the file exists but cannot be read or set aside.
     pub fn load(&self) -> io::Result<Saved> {
+        #[cfg(feature = "sealed-state")]
+        if let Some(seal) = &self.seal {
+            return self.load_sealed(seal);
+        }
         let aside = self.path.with_extension("json.bad");
         let bytes = match fs::read(&self.path) {
             Ok(bytes) => bytes,
@@ -558,10 +614,22 @@ impl Store {
     /// then renamed over it, so a crash leaves the old file or the new one, never half of one.
     ///
     /// # Errors
-    /// Returns the OS error from writing or renaming.
+    /// Returns the OS error from writing or renaming, which [`Store::failure`] keeps until a save
+    /// succeeds.
     pub fn save(&self, saved: &Saved) -> io::Result<()> {
+        let written = self.write(saved);
+        *self.failure.lock().unwrap_or_else(PoisonError::into_inner) =
+            written.as_ref().err().map(ToString::to_string);
+        written
+    }
+
+    fn write(&self, saved: &Saved) -> io::Result<()> {
         let mut text = serde_json::to_vec_pretty(saved).map_err(io::Error::other)?;
         text.push(b'\n');
+        #[cfg(feature = "sealed-state")]
+        if let Some(seal) = &self.seal {
+            text = seal.seal(&text).map_err(io::Error::other)?;
+        }
         replace_private(&self.path, &text)
     }
 }
@@ -761,6 +829,7 @@ mod tests {
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/agent-state-0.3.0.json");
             Store {
                 path: fixture.clone(),
+                ..Store::in_dir(dir.path())
             }
             .save(&full_state_0_3())
             .unwrap();
@@ -1043,6 +1112,43 @@ mod tests {
         store.save(&saved()).unwrap();
         assert_eq!(store.load().unwrap(), saved());
         assert!(!dir.path().join("agent.json.new").exists());
+    }
+
+    #[test]
+    fn test_a_failed_save_is_remembered_until_one_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("state");
+        let store = Store::in_dir(&folder);
+        let clone = store.clone();
+
+        assert!(store.save(&saved()).is_err(), "there is no such folder");
+        assert!(clone.failure().is_some());
+        fs::create_dir(&folder).unwrap();
+        store.save(&saved()).unwrap();
+        assert_eq!(clone.failure(), None);
+    }
+
+    #[cfg(feature = "sealed-state")]
+    #[test]
+    fn test_a_sealed_state_loads_with_its_key_and_is_never_replaced_without_it() {
+        use crate::seal::{KEY_LEN, Seal};
+
+        let dir = tempfile::tempdir().unwrap();
+        let sealed = |byte| Store::sealed_in(dir.path(), Seal::new(&[byte; KEY_LEN]).unwrap());
+        assert_eq!(sealed(7).load().unwrap(), Saved::new_device());
+        sealed(7).save(&saved()).unwrap();
+        assert_eq!(sealed(7).load().unwrap(), saved());
+
+        let file = fs::read(sealed(7).path()).unwrap();
+        assert!(!file.windows(7).any(|part| part == b"example"));
+        let refused = sealed(8).load().unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData);
+        fs::write(sealed(7).path(), &file[..file.len() - 1]).unwrap();
+        let damaged = sealed(7).load().unwrap_err();
+        assert_eq!(damaged.kind(), io::ErrorKind::InvalidData);
+
+        assert_eq!(fs::read(sealed(7).path()).unwrap(), file[..file.len() - 1]);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[cfg(unix)]

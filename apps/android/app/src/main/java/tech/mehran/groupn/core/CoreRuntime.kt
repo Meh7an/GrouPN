@@ -174,6 +174,9 @@ object CoreRuntime : CoreGateway, NetworkGateway, HubsGateway {
 
         override fun openTun(request: TunRequest): Int = vpn?.establish(request) ?: -1
 
+        /** Android takes the interface away once its descriptor is closed. */
+        override fun closeTun() = Unit
+
         override fun log(level: LogLevel, target: String, message: String) {
             val priority = when (level) {
                 LogLevel.ERROR -> Log.ERROR

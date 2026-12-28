@@ -38,6 +38,9 @@ pub enum Error {
     /// This device holds one hub at a time, as Android does until several reach it (v0.3 M2.4).
     #[error("this device connects one profile at a time")]
     OneProfileOnly,
+    /// The agent only keeps the state now ([`Settings::resting`](crate::Settings::resting)).
+    #[error("the VPN is off, so nothing can connect")]
+    Resting,
     /// The agent stopped while the request waited.
     #[error("the agent has stopped")]
     Stopped,

@@ -182,6 +182,9 @@ where
     /// `kept` is the slot of a link that is up already, as the profile's that was the selected
     /// one a moment ago. The caller applies the router's plan afterwards.
     pub(super) async fn sync_others(&mut self, kept: Option<Slot>) {
+        if self.settings.resting {
+            return;
+        }
         let ruled = self.ruled_profiles();
         let selected = self.selected_id();
         let wanted: Vec<HubProfile> = self
@@ -327,7 +330,7 @@ where
         to: HubProfile,
         others: Vec<HubProfile>,
     ) -> Result<(), Error> {
-        let connects = to.connected && !self.state.others_held;
+        let connects = to.connected && !self.state.others_held && !self.settings.resting;
         let selection = available(&to.profile, to.selection);
         let next = mode(selection.profile);
         self.state.switching =

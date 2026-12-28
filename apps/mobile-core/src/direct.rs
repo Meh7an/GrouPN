@@ -300,6 +300,8 @@ mod tests {
             near.into_raw_fd()
         }
 
+        fn close_tun(&self) {}
+
         fn log(&self, _level: LogLevel, _target: String, _message: String) {}
     }
 

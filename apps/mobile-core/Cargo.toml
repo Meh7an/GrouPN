@@ -37,3 +37,5 @@ default = ["updater"]
 # Finding GrouPN's own releases. Google Play's build and the iPhone's leave it out with
 # --no-default-features.
 updater = ["dep:update-core"]
+# The state encrypted, and a core at rest while the VPN is off. The iPhone's build asks for it.
+sealed = ["agent/sealed-state"]

@@ -18,6 +18,8 @@ mod flows;
 mod logging;
 mod names;
 mod platform;
+#[cfg(feature = "sealed")]
+mod sealed;
 mod status;
 mod transport;
 mod tun;
@@ -27,13 +29,17 @@ mod wireguard;
 
 use std::{
     fmt,
-    path::PathBuf,
+    fs::File,
+    path::Path,
     sync::{Arc, Mutex, PoisonError},
 };
 
+use agent::store::{Saved, Store};
 use tokio::{runtime::Runtime, task::JoinHandle};
 
 use crate::engine::Engine;
+#[cfg(feature = "sealed")]
+pub use crate::sealed::{OpenError, SealedState, has_sealed_state, start_over, state_key_length};
 #[cfg(feature = "updater")]
 pub use crate::updates::{
     DownloadWatch, DownloadedRelease, NewestRelease, UpdateError, UpdateNetwork, download_release,
@@ -70,6 +76,10 @@ pub trait Host: Send + Sync {
     /// the interface before it, which the core closes once the new one is in use. One read or write
     /// of the descriptor is one packet.
     fn open_tun(&self, request: TunRequest) -> i32;
+
+    /// Nothing wants the interface any more, and the core has closed its descriptor. Android's
+    /// interface is gone with it; iOS keeps the routes until the extension takes them away.
+    fn close_tun(&self);
 
     /// One line for the app's log.
     fn log(&self, level: LogLevel, target: String, message: String);
@@ -219,11 +229,48 @@ pub struct Core {
     runtime: Runtime,
     engine: Engine,
     listener: Mutex<Option<JoinHandle<()>>>,
+    /// The lock on the state, on systems where another process may open it, until the shutdown.
+    lock: Mutex<Option<File>>,
 }
 
 impl fmt::Debug for Core {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Core").finish_non_exhaustive()
+    }
+}
+
+impl Core {
+    /// Starts the agent on what `store` had `saved`, with `lock` held for it.
+    fn run(
+        store: Store,
+        saved: Saved,
+        resting: bool,
+        lock: Option<File>,
+        host: Arc<dyn Host>,
+    ) -> Result<Arc<Self>, CoreError> {
+        logging::forward_to(Arc::clone(&host));
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(WORKERS)
+            .thread_name("groupn-core")
+            .enable_all()
+            .build()?;
+        let engine = runtime.block_on(Engine::run(store, saved, resting, host))?;
+        Ok(Arc::new(Self {
+            runtime,
+            engine,
+            listener: Mutex::new(None),
+            lock: Mutex::new(lock),
+        }))
+    }
+
+    /// Runs a change, which is done only once it is on the disk.
+    fn change<T>(
+        &self,
+        change: impl Future<Output = Result<T, CoreError>>,
+    ) -> Result<T, CoreError> {
+        let value = self.runtime.block_on(change)?;
+        self.engine.check_saved()?;
+        Ok(value)
     }
 }
 
@@ -236,18 +283,9 @@ impl Core {
     /// Returns why the runtime, the TUN's reader or the saved state could not be set up.
     #[uniffi::constructor]
     pub fn new(state_dir: String, host: Arc<dyn Host>) -> Result<Arc<Self>, CoreError> {
-        logging::forward_to(Arc::clone(&host));
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(WORKERS)
-            .thread_name("groupn-core")
-            .enable_all()
-            .build()?;
-        let engine = runtime.block_on(Engine::start(PathBuf::from(state_dir), host))?;
-        Ok(Arc::new(Self {
-            runtime,
-            engine,
-            listener: Mutex::new(None),
-        }))
+        let store = Store::in_dir(Path::new(&state_dir));
+        let saved = store.load()?;
+        Self::run(store, saved, false, None, host)
     }
 
     /// Takes a device bundle (a `.groupn` file's bytes) and the selection the next connect uses,
@@ -256,8 +294,7 @@ impl Core {
     /// # Errors
     /// [`CoreError::Invalid`] for bytes that are not a bundle; otherwise the agent's refusal.
     pub fn import_bundle(&self, bundle: Vec<u8>, selection: Selection) -> Result<(), CoreError> {
-        self.runtime
-            .block_on(self.engine.import(&bundle, selection.into()))
+        self.change(self.engine.import(&bundle, selection.into()))
     }
 
     /// The hub a device bundle is from: the name it has here or would get, and whether an import
@@ -283,7 +320,7 @@ impl Core {
         selection: Selection,
         name: Option<String>,
     ) -> Result<HubImport, CoreError> {
-        self.runtime.block_on(
+        self.change(
             self.engine
                 .import_hub(&bundle, selection.into(), name.as_deref()),
         )
@@ -295,7 +332,7 @@ impl Core {
     /// # Errors
     /// Returns the agent's refusal, such as an overlay the phone's own network uses.
     pub fn connect_hub(&self, id: String) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.connect_hub(&id))
+        self.change(self.engine.connect_hub(&id))
     }
 
     /// Turns off the hub `id`. The rules that go through it keep acting.
@@ -303,7 +340,7 @@ impl Core {
     /// # Errors
     /// Returns the agent's refusal.
     pub fn disconnect_hub(&self, id: String) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.disconnect_hub(&id))
+        self.change(self.engine.disconnect_hub(&id))
     }
 
     /// Makes the hub `id` the selected one. Each hub stays on or off as it is.
@@ -311,7 +348,7 @@ impl Core {
     /// # Errors
     /// Returns the agent's refusal.
     pub fn select_hub(&self, id: String) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.select_hub(&id))
+        self.change(self.engine.select_hub(&id))
     }
 
     /// Names the hub `id` and returns the name it got, which a number follows when another hub
@@ -320,7 +357,7 @@ impl Core {
     /// # Errors
     /// For a name that is not one DNS label.
     pub fn rename_hub(&self, id: String, name: String) -> Result<String, CoreError> {
-        self.runtime.block_on(self.engine.rename_hub(&id, &name))
+        self.change(self.engine.rename_hub(&id, &name))
     }
 
     /// Forgets the hub `id`, one that is not the selected one. Its rules stay and wait for it.
@@ -328,7 +365,7 @@ impl Core {
     /// # Errors
     /// For the selected hub, or the agent's refusal.
     pub fn remove_hub(&self, id: String) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.remove_hub(&id))
+        self.change(self.engine.remove_hub(&id))
     }
 
     /// Turns the hubs off for now, the selected one too `with_selected`, keeping which ones the
@@ -345,9 +382,9 @@ impl Core {
     /// network GrouPN runs on.
     ///
     /// # Errors
-    /// Only once the core was shut down.
+    /// Once the core was shut down, or when it could not be saved.
     pub fn leave_on(&self) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.leave_on())
+        self.change(self.engine.leave_on())
     }
 
     /// Brings back the hubs the user left on, once the VpnService runs; the selected one comes
@@ -382,7 +419,7 @@ impl Core {
     /// # Errors
     /// Returns the agent's refusal.
     pub fn disconnect(&self) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.disconnect())
+        self.change(self.engine.disconnect())
     }
 
     /// Changes the profile or the exit, in place while connected.
@@ -390,7 +427,7 @@ impl Core {
     /// # Errors
     /// As [`Core::connect`].
     pub fn select(&self, selection: Selection) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.select(selection.into()))
+        self.change(self.engine.select(selection.into()))
     }
 
     /// The routing rules, *always* first.
@@ -415,7 +452,7 @@ impl Core {
         subdomains: bool,
         hub: Option<String>,
     ) -> Result<(), CoreError> {
-        self.runtime.block_on(
+        self.change(
             self.engine
                 .add_rule(list, &value, subdomains, hub.as_deref()),
         )
@@ -433,13 +470,10 @@ impl Core {
         subdomains: bool,
         hub: Option<String>,
     ) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.update_rule(
-            &rule,
-            list,
-            &value,
-            subdomains,
-            hub.as_deref(),
-        ))
+        self.change(
+            self.engine
+                .update_rule(&rule, list, &value, subdomains, hub.as_deref()),
+        )
     }
 
     /// Removes the rule `rule` names.
@@ -447,7 +481,7 @@ impl Core {
     /// # Errors
     /// When no list holds it, or the agent refuses the new plan.
     pub fn remove_rule(&self, rule: RuleRecord) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.remove_rule(&rule))
+        self.change(self.engine.remove_rule(&rule))
     }
 
     /// Makes `packages` the application rules, all in `list`: *never* is "all apps except
@@ -456,7 +490,7 @@ impl Core {
     /// # Errors
     /// For a package name that is no application id, or the agent's refusal.
     pub fn set_apps(&self, list: RuleList, packages: Vec<String>) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.set_apps(list, &packages))
+        self.change(self.engine.set_apps(list, &packages))
     }
 
     /// Adds a rules file's rules (`groupn-rules/4`) to the lists.
@@ -464,8 +498,7 @@ impl Core {
     /// # Errors
     /// Returns the agent's refusal of the new plan.
     pub fn import_rules(&self, rules_file: String) -> Result<RulesImport, CoreError> {
-        self.runtime
-            .block_on(self.engine.import_rules(rules_file.as_bytes()))
+        self.change(self.engine.import_rules(rules_file.as_bytes()))
     }
 
     /// The rules as a rules file, for export.
@@ -526,7 +559,7 @@ impl Core {
         level: Option<Level>,
         hub: Option<String>,
     ) -> Result<(), CoreError> {
-        self.runtime.block_on(
+        self.change(
             self.engine
                 .set_service_level(&peer, protocol, port, level, hub),
         )
@@ -549,8 +582,7 @@ impl Core {
         &self,
         services: Vec<LocalServiceRecord>,
     ) -> Result<Vec<LocalServiceRecord>, CoreError> {
-        self.runtime
-            .block_on(self.engine.set_local_services(services))
+        self.change(self.engine.set_local_services(services))
     }
 
     /// The host numbers the server has free.
@@ -568,7 +600,7 @@ impl Core {
     /// [`CoreError::AdminOnly`] where the server lets only an admin move phones, or
     /// [`CoreError::Offline`].
     pub fn request_address(&self, host: u32) -> Result<String, CoreError> {
-        self.runtime.block_on(self.engine.request_address(host))
+        self.change(self.engine.request_address(host))
     }
 
     /// The diagnostics report, with `client` describing the app.
@@ -591,9 +623,9 @@ impl Core {
     /// goes back to its hub at once.
     ///
     /// # Errors
-    /// Only once the core was shut down.
+    /// Once the core was shut down, or when it could not be saved.
     pub fn set_lan_direct(&self, on: bool) -> Result<(), CoreError> {
-        self.runtime.block_on(self.engine.set_lan_direct(on))
+        self.change(self.engine.set_lan_direct(on))
     }
 
     /// Tells the core whether the screen is on: a minute after it went off the phone's traffic to
@@ -624,5 +656,11 @@ impl Core {
     pub fn shutdown(&self) {
         self.set_status_listener(None);
         self.runtime.block_on(self.engine.shutdown());
+        drop(
+            self.lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
     }
 }

@@ -1,0 +1,3 @@
+# The app and its VPN extension are two processes on iOS, which exchange the core's own types.
+[bindings.swift]
+generate_codable_conformance = true

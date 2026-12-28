@@ -173,6 +173,7 @@ impl From<Error> for Fault {
             // Placement refusals have their own answer; one that gets here is a fault.
             Error::Placement(_) => AgentError::AgentFailure.into(),
             Error::Stopped => Self::Status(Status::unavailable("the agent is stopping")),
+            Error::Resting => Self::Status(Status::unavailable(error.to_string())),
             Error::UnknownProfile(profile) => AgentError::ProfileNotFound { profile }.into(),
             error @ (Error::Conflict(_) | Error::OneProfileOnly) => AgentError::ProfileConflict {
                 detail: error.to_string(),
