@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Rules on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 3230px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="7"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3230,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const rule = (tag, title, ...lines) => ({ tag, title, lines, more: 'Actions for ' + title });
+const chips = { k: 'chips', items: ['All · 6', 'Always · 4', 'Never · 2'], sel: 0 };
+const intro = { k: 'text', small: true, body: 'Always rules use home unless they name another hub.' };
+const rules = { k: 'group', rows: [
+  rule('never', 'photos.example.com', 'This name only', 'Overrides example.com'), rule('always', 'example.com', 'And subdomains · selected hub'), rule('always', 'example.org', 'And subdomains · through office', { text: "Skipped: office can't be reached", tone: 'warn', icon: 'warn' }),
+  rule('always', '203.0.113.0/24', 'Address range · through lab', { text: 'lab is off, still used for this rule', icon: 'info' }), rule('never', 'udp/3478', 'Ports'), rule('inactive', 'example.net', 'And subdomains', { text: 'Inactive: its hub was removed', icon: 'info' })] };
+const page = (more, blocks) => ({ large: 'Rules', tab: 3, actions: ['swap', 'plus'], plusName: 'Add a rule', blocks: blocks ?? [intro, chips, rules], ...more });
+const addTo = { k: 'group', head: 'Add to', rows: [{ title: 'Always via VPN, even while GrouPN is off', check: true }, { title: 'Never via VPN, even while connected' }] };
+return { phones: [
+  { name: 'Rules', screen: page({}) },
+  { name: "A rule's actions", screen: page({ menu: { name: 'Actions for example.com', top: 364, w: 290, items: [{ label: 'Edit…', icon: 'pen' }, { label: 'Move to Never via VPN', icon: 'swap' }, { label: 'Remove example.com', icon: 'trash', danger: true, line: true }] } }) },
+  { name: 'Import and export', screen: page({ menu: { name: 'Import or export rules', w: 260, right: 68, items: [{ label: 'Import a Rules File…', icon: 'down' }, { label: 'Export Rules…', icon: 'share' }] } }) },
+  { name: 'Add a rule', screen: page({ sheet: { title: 'Add a rule', right: 'Add Rule', top: 220, blocks: [
+    { k: 'field', label: 'Domain, address, range or ports', value: 'example.com', hint: 'Such as example.com, 203.0.113.0/24, tcp/443 or udp/50000-65535.' }, { k: 'group', rows: [{ title: 'Include subdomains', sw: true }] }, addTo,
+    { k: 'group', rows: [{ title: 'Through', value: 'Selected hub (home now)', chev: true }], foot: "If home can't be reached, GrouPN skips this rule." }] } }) },
+  { name: 'A rule for ports', screen: page({ sheet: { title: 'Add a rule', right: 'Add Rule', rightOff: true, top: 220, blocks: [
+    { k: 'field', label: 'Domain, address, range or ports', value: 'tcp/70000', error: 'Use a port from 1 to 65535, such as tcp/443.' }, addTo,
+    { k: 'group', rows: [{ title: 'Through', value: 'office', chev: true }], foot: "If office can't be reached, GrouPN skips this rule." }, { k: 'text', small: true, body: 'Port rules cover public addresses only. Your LANs are not affected.' }] } }) },
+  { name: 'A file with app rules', screen: page({ alert: { title: 'Imported 3 always and 1 never rules', body: "2 app rules were left out. iOS doesn't let GrouPN choose apps.", buttons: [{ label: 'Done', main: true }] } }) },
+  { name: 'No rules yet', screen: page({ actions: ['swap', 'plus'] }, [{ k: 'space' }, { k: 'badge', icon: 'list', center: true }, { k: 'text', center: true, title: 'No rules yet', body: 'Add a domain, address or port that should always use the VPN, even while GrouPN is off. Or add one that should never use it.' }, { k: 'button', main: true, label: 'Add Rule' }, { k: 'button', bare: true, label: 'Import a Rules File' }, { k: 'space' }, { k: 'space' }]) },
+] };
+}
+}
+</script>
+</body>
+</html>

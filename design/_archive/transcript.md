@@ -120,3 +120,20 @@ On the Design canvas "GrouPN peer names", which Mehran started, and on local ren
 | Contrast | 43 of 43 |
 | Render | All ten sheets seen in a local render; no text cut off. Fixed before showing: unclear Android sentences, a hint too close to the focused field, a caption inside a mock-up |
 | Not run | `lint_ui.py`, large text, keyboard and screen reader (M5.2b), separate evaluator, copy lint |
+
+## iOS app (v0.3 M7.1, 2026-12-28)
+
+Change mode (a new platform), on the canvas "GrouPN iOS app" (https://claude.ai/artifact/UcatNdxp6G4s5rqyumAWBt) and on local renders of the same files.
+
+| Stage | Question | Shown | Answer |
+|---|---|---|---|
+| S2, S4, S6, S7, S10, S16 | Oldest iOS, iPad, extras, tabs, the round button, accent, keeping it on, blocking, alerts, a build that runs out, bundle files | The M7.1 gate with a fact check in Apple's documentation, 13 questions with a recommendation each | "lets do all recommended", with the design tag `/design` |
+| S20 | Do you approve the iOS screens? | Thirteen sheets, with seven choices listed to check | "Approve all" |
+
+| Check | Result |
+|---|---|
+| Contrast, `contrast.py --pairs` | First run 66 of 67: the selected tab in dark. Fixed, then 67 of 67 |
+| UI lint, `lint_ui.py` over 15 files | First run 2 errors (focus rings removed), fixed. 0 errors, 2 warnings (radii, 11 pt tab labels) |
+| Copy lint, `copy_lint.py` over the 48 new strings | 0 errors, 0 warnings |
+| Render | All thirteen sheets seen in a local render; no text cut off, also at 200 % and at the largest size. Fixed before showing: text squeezed beside buttons, arrows on the wrong side at large text, uneven rule tags, unclear marks in the control, a wrong count, three texts. The canvas showed one more fault that the local render hid: buttons not at the bottom |
+| Not run | Real glass, VoiceOver and touch (M7.4), separate evaluator |

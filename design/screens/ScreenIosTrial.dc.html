@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What changes if the trial says no</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 3230px; height: 1070px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="7"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; min-height: 56px; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3230,"height":1070}}'>
+class Component extends DCLogic {
+renderVals() {
+const address = (label) => ({ over: label, title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' });
+const cards = (label, rules, hub) => ({ k: 'group', rows: [...(hub ? [{ title: 'Hub', value: hub, chev: true }] : []), address(label), { title: 'Exit route', value: 'REALITY', chev: true }, { title: 'Network', value: 'Wi-Fi', chev: true }, { title: 'Rules', value: rules, chev: true }] });
+const seg = (sel) => ({ k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel });
+const status = (blocks) => ({ title: 'Status', tab: 0, actions: ['dots'], blocks });
+const hub = (title, selected, ...lines) => ({ title, strong: true, radio: selected, lines, btn: selected ? { label: 'Disconnect', name: 'Disconnect ' + title } : null, more: 'More for ' + title });
+return { phones: [
+  { name: 'One hub at a time: Hubs', screen: { back: 'Back to Status', large: 'Hubs', actions: ['plus'], plusName: 'Add Hub', blocks: [{ k: 'text', small: true, body: 'An iPhone connects to one hub at a time. Select another one to switch to it.' }, { k: 'group', rows: [hub('home', true, 'Connected · Full'), hub('office', false, 'Off'), hub('lab', false, 'Off')] }] } },
+  { name: 'One hub at a time: Status', screen: status([{ k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected to home', sub: 'Full profile · since 09:14' }, { k: 'routes', lines: [['through', 'LAN · home'], ['through', 'Internet · home, through REALITY'], ['direct', '2 never rules · direct']] }, seg(2), cards('My address on home', '3 always, 2 never', 'home')]) },
+  { name: 'Always rules only while connected: Status', screen: status([{ k: 'hero', kind: 'off', button: 'Connect', title: 'Off', sub: 'Always rules wait until you connect' }, { k: 'routes', lines: [['direct', 'Everything · direct']] }, seg(2), cards('My address', '3 always, 2 never')]) },
+  { name: 'Always rules only while connected: Rules', screen: { large: 'Rules', tab: 3, actions: ['swap', 'plus'], plusName: 'Add a rule', blocks: [{ k: 'notice', icon: 'info', title: 'Rules work while GrouPN is connected', body: 'While it is off, always rules go direct on an iPhone.' }, { k: 'chips', items: ['All · 2', 'Always · 1', 'Never · 1'], sel: 0 }, { k: 'group', rows: [{ tag: 'always', title: 'example.com', lines: ['And subdomains'], more: 'Actions for example.com' }, { tag: 'never', title: 'udp/3478', lines: ['Ports'], more: 'Actions for udp/3478' }] }] } },
+  { name: 'Full costs too much memory: the picker', screen: status([{ k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected', sub: 'Full profile · since 09:14' }, { k: 'notice', tone: 'warn', icon: 'warn', title: 'iOS stopped GrouPN 2 times today', body: 'Full carries every connection, and iOS gives a VPN little memory. LAN needs the least.', link: 'Use LAN' }, seg(2), cards('My address', '3 always, 2 never')]) },
+  { name: 'No names on this iPhone', screen: { back: 'Back to Peers', large: 'nas-04', blocks: [{ k: 'text', body: 'Online · Computer' }, { k: 'group', rows: [{ over: 'Address', title: '10.66.0.24', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.24' } }, { title: 'Path', value: 'Through home' }] }, { k: 'group', head: 'Names', rows: [{ icon: 'info', title: "Names don't work on this iPhone now", lines: ["Another DNS setting on this iPhone answers first. Turn it off in iOS's Settings, or use the address."] }] }, { k: 'group', head: 'Services', rows: [{ title: 'File share', strong: true, lines: ['TCP 445 · Reachable'], btn: { label: 'Copy', name: 'Copy 10.66.0.24:445' } }] }] } },
+  { name: 'No local network, control or alerts: Settings', screen: { back: 'Back', large: 'Settings', blocks: [{ k: 'group', rows: [{ title: 'Keep GrouPN on', lines: ['iOS starts GrouPN again after a restart, or if it stopped.'], sw: true }] }, { k: 'group', head: 'Networks', rows: [{ title: 'Use GrouPN on', value: 'All networks', chev: true }] }, { k: 'group', head: 'Updates', rows: [{ title: 'TestFlight updates GrouPN', lines: ['This build works until 28 March 2027.'] }, { title: 'Open TestFlight', act: true, chev: 'out' }] }, { k: 'group', head: 'About', rows: [{ title: 'Open-source licenses', chev: true }, { title: 'Version', value: '0.3.6' }] }] } },
+] };
+}
+}
+</script>
+</body>
+</html>

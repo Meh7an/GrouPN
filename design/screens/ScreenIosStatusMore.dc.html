@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status on iPhone: several hubs and other cases</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="6"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const address = (label) => ({ over: label, title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' });
+const cards = (o) => ({ k: 'group', rows: [
+  ...(o.hubs ? [o.problem ? { title: 'Hubs', chev: true, lines: [o.hubs, { text: o.problem, tone: 'down', icon: 'warn' }] } : { title: 'Hubs', chev: true, value: o.hubs }] : []),
+  address(o.label ?? 'My address'), { title: 'Exit route', value: 'REALITY', chev: true }, { title: 'Network', value: o.network ?? 'Wi-Fi', chev: true }, { title: 'Rules', value: o.rules ?? '3 always, 2 never', chev: true }] });
+const seg = (label) => ({ k: 'seg', label: label ?? 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2 });
+const page = (blocks) => ({ title: 'Status', tab: 0, actions: ['dots'], blocks });
+return { phones: [
+  { name: 'Several hubs', screen: page([
+    { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected to home', sub: 'Full profile · since 09:14' },
+    { k: 'routes', lines: [['through', 'LAN · home and office'], ['through', 'Internet · home, through REALITY'], ['direct', '2 never rules · direct']] },
+    seg(), cards({ hubs: '2 of 3 connected', label: 'My address on home' })]) },
+  { name: 'Another hub without an answer', screen: page([
+    { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected to home', sub: 'Full profile · since 09:14' },
+    { k: 'routes', lines: [['through', 'LAN · home'], ['dead', "LAN · office can't be reached"], ['through', 'Internet · home, through REALITY'], ['direct', '2 never rules · direct']] },
+    seg(), cards({ hubs: '1 of 3 connected', problem: "office can't be reached", label: 'My address on home' })]) },
+  { name: 'The selected hub is off', screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'home is off', sub: 'office stays connected' },
+    { k: 'routes', lines: [['through', 'LAN · office'], ['direct', 'Everything else · direct']] },
+    seg('Connect home with'), cards({ hubs: '1 of 3 connected', label: 'My address on home', rules: 'No rules' })]) },
+  { name: 'Off on this network', screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'Off on this network', sub: 'GrouPN turns on again on a network you chose.' },
+    { k: 'routes', lines: [['through', '3 always rules · through REALITY'], ['direct', 'Everything else · direct']] },
+    { k: 'text', small: true, center: true, body: 'Runs on home-wifi and mobile data only' },
+    seg(), cards({ network: 'cafe-guest' })]) },
+  { name: "Turned off in iOS's Settings", screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'Off', sub: "Turned off in iOS's Settings" },
+    { k: 'notice', tone: 'warn', icon: 'warn', title: 'Always rules are off too', body: "They need GrouPN's VPN, and iOS has turned it off.", link: 'Turn Rules Back On' },
+    { k: 'routes', lines: [['bypass', '3 always rules · direct for now'], ['direct', 'Everything else · direct']] },
+    seg(), cards({})]) },
+  { name: 'Another VPN is on', screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'Off', sub: 'Nothing goes through GrouPN' },
+    { k: 'notice', icon: 'info', title: 'Another VPN is on', body: 'iOS runs one VPN at a time. When you connect GrouPN, the other one turns off.' },
+    { k: 'routes', lines: [['direct', "Everything · not through GrouPN"]] },
+    seg(), cards({ rules: 'No rules' })]) },
+] };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>What opens from Status on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="6"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const address = { over: 'My address', title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' };
+const cards = { k: 'group', rows: [address, { title: 'Exit route', value: 'REALITY', chev: true }, { title: 'Network', value: 'Wi-Fi', chev: true }, { title: 'Rules', value: '3 always, 2 never', chev: true }] };
+const hero = { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected', sub: 'Full profile · since 09:14' };
+const routes = { k: 'routes', lines: [['through', 'LAN · through the VPN'], ['through', 'Internet · through REALITY'], ['direct', '2 never rules · direct']] };
+const seg = { k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2 };
+const page = (more, blocks) => ({ title: 'Status', tab: 0, actions: ['dots'], blocks: blocks ?? [hero, routes, seg, cards], ...more });
+const exits = (cdn) => [{ k: 'text', body: 'How internet traffic leaves the VPN in Internet and Full.' }, { k: 'group', rows: [
+  { title: 'REALITY', lines: ['Straight to your server'], check: true },
+  { title: 'CDN', off: !cdn, lines: [cdn ? 'Through Cloudflare, when REALITY is blocked' : 'Not set up on your server yet'] }] }];
+const change = (value, error) => [
+  { k: 'text', body: 'Peers reach this iPhone at 10.66.0.21. Pick a free number or type one.' },
+  { k: 'field', label: 'New address', prefix: '10.66.0.', value, mono: true, hint: 'A number from 2 to 254.', error },
+  { k: 'chips', head: 'Free numbers', items: ['10.66.0.27', '10.66.0.28', '10.66.0.29'], sel: value === '27' ? 0 : -1 }];
+return { phones: [
+  { name: 'More', screen: page({ menu: { top: 58, items: [{ label: 'Hubs', icon: 'hub' }, { label: 'Import Bundle…', icon: 'file' }, { label: 'Diagnostics', icon: 'pulse' }, { label: 'Settings', icon: 'gear', line: true }] } }) },
+  { name: 'My address', screen: page({ menu: { name: 'More for my address', top: 628, items: [{ label: 'Copy Address', icon: 'copy' }, { label: 'Change My Address…', icon: 'pen' }] } }) },
+  { name: 'Exit route', screen: page({ sheet: { title: 'Exit route', left: 'Close', top: 560, blocks: exits(false) } }) },
+  { name: 'Change my address', screen: page({ sheet: { title: 'Change my address', right: 'Change Address', top: 470, blocks: change('27') } }) },
+  { name: 'Address taken', screen: page({ sheet: { title: 'Change my address', right: 'Change Address', rightOff: true, top: 450, blocks: change('22', 'desk-01 already uses 10.66.0.22. Choose another number.') } }) },
+  { name: 'The build runs out soon', screen: page({}, [{ k: 'notice', tone: 'warn', icon: 'clock', title: 'GrouPN stops opening on 28 March', body: 'Install the newer build from TestFlight before then.', link: 'Open TestFlight' }, hero, routes, seg, cards]) },
+] };
+}
+}
+</script>
+</body>
+</html>

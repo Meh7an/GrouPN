@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>First run on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 3230px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="7"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3230,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const scan = (camera) => ({ blocks: [{ k: 'logo' },
+  { k: 'text', title: 'Add this iPhone', body: 'Import the bundle your admin made for this device. Scan its code in the companion on a computer.' },
+  camera, { k: 'space' }, { k: 'button', label: 'Open a Bundle File', icon: 'file' }, { k: 'text', small: true, center: true, body: 'No bundle yet? Ask your admin to add this iPhone.' }] });
+return { phones: [
+  { name: 'Scan the code', screen: scan({ k: 'camera' }) },
+  { name: 'Without the camera', screen: scan({ k: 'camera', ask: 'Allow the camera to scan the code, or open the bundle file instead.', button: 'Allow Camera' }) },
+  { name: 'Check the bundle', screen: { back: 'Back to scan', blocks: [
+    { k: 'text', title: 'Check this bundle', body: 'Made by your admin for this iPhone.' },
+    { k: 'group', rows: [{ title: 'Device', value: 'phone-05 · iPhone' }, { title: 'Address', value: '10.66.0.21', valueMono: true }, { title: 'Profiles', value: 'LAN, Internet, Full' }] },
+    { k: 'seg', head: 'Start with', label: 'Start with', items: ['LAN', 'Internet', 'Full'], sel: 0 },
+    { k: 'text', small: true, body: 'The keys stay on this iPhone. GrouPN asks for the VPN permission next.' },
+    { k: 'space' }, { k: 'button', main: true, label: 'Import and Connect' }] } },
+  { name: 'The wrong bundle', screen: { back: 'Back to scan', blocks: [{ k: 'badge', icon: 'warn', tone: 'down' },
+    { k: 'text', title: 'This bundle is for a computer', body: 'It was made for laptop-07. Import it in GrouPN on laptop-07. Then ask your admin for a bundle made for this iPhone, and scan its code here.' },
+    { k: 'space' }, { k: 'button', main: true, label: 'Scan Again' }, { k: 'button', label: 'Open a Bundle File' }] } },
+  { name: 'VPN permission', screen: { blocks: [{ k: 'badge', icon: 'key' },
+    { k: 'text', title: 'Let GrouPN set up a VPN', body: "GrouPN uses iOS's VPN to reach your peers and send internet traffic through your server. iOS asks you next. Choose Allow." },
+    { k: 'space' }, { k: 'button', main: true, label: 'Set Up the VPN' }] } },
+  { name: 'Permission refused', screen: { blocks: [{ k: 'badge', icon: 'key', tone: 'down' },
+    { k: 'text', title: 'GrouPN needs the VPN permission', body: "iOS didn't let GrouPN set up its VPN, so it can't connect. Try again and choose Allow." },
+    { k: 'space' }, { k: 'button', main: true, label: 'Try Again' }, { k: 'button', label: 'Open iOS Settings' }] } },
+  { name: 'After the first connection', screen: { title: 'Status', tab: 0, actions: ['dots'], blocks: [
+    { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected', sub: 'LAN profile · since 09:14' },
+    { k: 'routes', lines: [['through', 'LAN · through the VPN'], ['direct', 'Internet · direct']] },
+    { k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 0 }],
+    sheet: { title: '', name: 'Know when the VPN goes down', left: null, top: 530, blocks: [{ k: 'text', title: 'Know when the VPN goes down', body: 'GrouPN tells you when the VPN drops and when it is back. The alerts make no sound.' }, { k: 'button', main: true, label: 'Allow Notifications' }, { k: 'button', bare: true, label: 'Not Now' }] } } },
+] };
+}
+}
+</script>
+</body>
+</html>

@@ -4,16 +4,16 @@
 
 | Field | Value |
 |---|---|
-| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network and peers of every hub approved 2026-12-25; adapters for apps approved 2026-12-26; peer names approved 2026-12-27) |
+| State | Locked (approved by Mehran, M4.1; several hubs approved 2026-12-23; local network and peers of every hub approved 2026-12-25; adapters for apps approved 2026-12-26; peer names approved 2026-12-27; iOS app approved 2026-12-28) |
 | Locked on | 2026-11-28 |
 | Skill version | 1.0.0 |
 | Produced by | design-wizard, wizard mode, on Claude Code with a Design canvas |
-| Decision log | `design/_archive/decision-log.yaml` (58 records, 57 active) |
-| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4; peer names on the canvas "GrouPN peer names", https://claude.ai/artifact/HV3LUk3L9DqVEFv7wSeUnr |
+| Decision log | `design/_archive/decision-log.yaml` (67 records, 66 active) |
+| Visual reference | Design canvas "GrouPN Client Design" (private artifact): https://claude.ai/artifact/MfR6C81HU1yEiV5ZohGfwR, Screens page and the three Several hubs pages; explorations on its Explorations page, and for several hubs on the canvas "GrouPN several hubs", https://claude.ai/artifact/55uYcDDumxahxZtJYRC6BG; local network on the canvas "GrouPN local network screens", https://claude.ai/artifact/J6pe29EdDbPeWSzCRMcNk4; peer names on the canvas "GrouPN peer names", https://claude.ai/artifact/HV3LUk3L9DqVEFv7wSeUnr; the iOS app on the canvas "GrouPN iOS app", https://claude.ai/artifact/UcatNdxp6G4s5rqyumAWBt |
 
 Load before designing anything in this project:
 
-- Tokens: `design/tokens/tokens.json`, `design/tokens/tokens.dark.json`, `design/tokens/tokens.hc.json`, `design/tokens/tokens.css`
+- Tokens: `design/tokens/tokens.json`, `design/tokens/tokens.dark.json`, `design/tokens/tokens.hc.json`, `design/tokens/tokens.css`; for iOS also `design/tokens/tokens.ios.json`
 - Rules in force: `design/references/rules-hard-floor.md`, `rules-anti-slop.md`, `rules-critique.md`, `accessibility.md`
 - In-scope knowledge: `design/references/ux-writing.md`, `design/references/platforms.md`
 - Chosen modules: `design/references/catalog-*.md`, written by `export_modules.py --log`. Each file holds only the chosen modules of its catalog: `a11y.aa-plus`, `color.tonal-brand`, `components.native`, `depth.platform-glass`, `disclosure.balanced`, `flow.single-page-progressive`, `handoff.code-first`, `icons.fluent-system-icons`, `icons.sf-symbols`, `layout.calm`, `motion.b-calm`, `nav.tab-bar`, `platform.desktop-pro`, `platform.multi-platform`, `style.fluent-2`, `voice.plain`.
@@ -26,7 +26,7 @@ Precedence: Mehran's brief, then this spec, then the skill defaults. The hard fl
 - Subject: GrouPN, the client manager for Mehran's private WireGuard LAN overlay (the stealth-lan method), as three native apps over a privileged local agent.
 - Audience: mixed. Mehran as owner and admin (expert), plus a few node owners who mostly connect and find peers.
 - Single job: see and change my connection and profile at a glance, so I can use the LAN or the private internet path without thinking about the tunnel. Peers, services and rules sit one view away.
-- Platforms and stack: Windows 11, C# WinUI 3 on Windows App SDK 2.7 with H.NotifyIcon; macOS 15+, SwiftUI MenuBarExtra plus a window; Linux, Rust gtk4-rs with libadwaita and a ksni tray (GNOME with and without the AppIndicator extension, KDE).
+- Platforms and stack: Windows 11, C# WinUI 3 on Windows App SDK 2.7 with H.NotifyIcon; macOS 15+, SwiftUI MenuBarExtra plus a window; Linux, Rust gtk4-rs with libadwaita and a ksni tray (GNOME with and without the AppIndicator extension, KDE). Phones: Android, Jetpack Compose; iPhone with iOS 26 or later, SwiftUI (v0.3 M7.1).
 - Register: native utility app.
 - Constraints: WCAG 2.2 AA plus (`a11y.aa-plus`); English only, strings externalized and ICU-ready; no regulated domain; every tray action also in the main window; the Windows tray menu is native Win32 and its tooltip is plain text of at most 127 characters; no popup at the tray on Wayland, and stock GNOME has no tray.
 - Framing (S1): connection at a glance; activation event: the first connect after importing a bundle.
@@ -101,6 +101,15 @@ Generated from the decision log. One row per active record.
 | S16 | Editing names set by hand | A dialog from Admin > Peers with the whole list; Save signs once | An error can stand at its name; a peer's page covers every hub, admin only the selected one | two-way | user | 2026-12-27 |
 | S16 | Android 17 without the local network permission | Peers, Services, Settings and the first sheet give the reason and the way to allow it | They blamed the profile, the hub or the direct path | two-way | user | 2026-12-27 |
 | S20 | Peer names approved | The peer names screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-27 |
+| S2 | iPhone as a platform | iOS 26 and later, iPhone only, through TestFlight; a wide screen gets the same screens in a centered column | One look; every iPhone from the iPhone 11 on can be updated | one-way | user | 2026-12-28 |
+| S6 | Navigation on iPhone | The four views as tabs; More on Status holds Hubs, Import Bundle…, Diagnostics and Settings | The same as the other apps | one-way | user | 2026-12-28 |
+| S4 | Extras on iPhone | A Control Center control that asks to unlock first; no widget, no Live Activity | A widget can be out of date, a Live Activity ends after 8 hours | one-way | user | 2026-12-28 |
+| S10 | Accent on iPhone | iOS blue, a step darker; teal stays for "through the VPN" | One hue, one meaning; iOS's own blue is too light for small text | two-way | user | 2026-12-28 |
+| S16 | The round button on iPhone | Tinted Liquid Glass while connected, the one custom glass control; solid with Reduce Transparency or Increase Contrast | Apple keeps glass for the most important controls | two-way | user | 2026-12-28 |
+| S7 | Keeping GrouPN on | A switch over iOS's connect on demand, on from the start; no switch that blocks traffic outside the VPN | The VPN returns after a restart; the block is reported to stop app updates | two-way | user | 2026-12-28 |
+| S16 | Alerts on iPhone | Passive: in the list, without sound, the screen stays dark | The same as on Android | two-way | user | 2026-12-28 |
+| S7 | A TestFlight build that runs out | Settings always shows the date; Status in the last 14 days; one silent alert 7 days before | After 90 days the app no longer opens | two-way | user | 2026-12-28 |
+| S20 | iOS app approved | The iOS screens join the locked design | Mehran: "Approve all" | one-way | user | 2026-12-28 |
 
 Overrides waived by name: none.
 
@@ -390,6 +399,19 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 | Names set by hand: macOS and Linux | Dialog and menu | `design/screens/ScreenPeerNamesEditMacLinux.dc.html` | while the key signs; light and dark |
 | Peer names: Android | List and page | `design/screens/ScreenPeerNamesAndroid.dc.html` | the short name leads elsewhere, Private DNS; light and dark |
 | Android 17 without the permission | Peers, Services, Settings, the first sheet | `design/screens/ScreenLocalPermission.dc.html` | Android still asks, no longer asks, several hubs, switch on and off. Its texts replace those in `ScreenLocalAndroid.dc.html` |
+| iOS: Status | Round button, routes, profile, one group of rows | `design/screens/ScreenIosStatus.dc.html` | connected, connecting, off, off with always rules, down |
+| iOS: Status, other cases | The same page | `design/screens/ScreenIosStatusMore.dc.html` | several hubs, a hub without an answer, the selected hub off, off on this network, turned off in iOS's Settings, another VPN |
+| iOS: what opens from Status | Menus and sheets | `design/screens/ScreenIosStatusSheets.dc.html` | More, my address, exit route, change my address, address taken, the build runs out |
+| iOS: first run | One page per step | `design/screens/ScreenIosFirstRun.dc.html` | scan, no camera, review, wrong bundle, VPN permission, refused, notifications |
+| iOS: Peers | List and page | `design/screens/ScreenIosPeers.dc.html` | one hub, several, search by a name, names, full name only, not connected |
+| iOS: Services | List, access menu, add | `design/screens/ScreenIosServices.dc.html` | reachable, not reachable, this iPhone, none yet |
+| iOS: Rules | List, menus, add | `design/screens/ScreenIosRules.dc.html` | skipped, hub off, inactive, wrong port, a file with app rules, empty |
+| iOS: Hubs | List, menu, questions, add and replace | `design/screens/ScreenIosHubs.dc.html` | normal, problems, rename error, remove |
+| iOS: Settings, Network, Diagnostics, licenses | Grouped lists | `design/screens/ScreenIosSettings.dc.html` | all networks, only some |
+| iOS: outside the app | The control and the alerts | `design/screens/ScreenIosOutside.dc.html` | 8 states of the control, 5 alerts |
+| iOS: dark and high contrast | Status, Peers, Rules, controls, a question | `design/screens/ScreenIosLooks.dc.html` | dark, Increase Contrast, both |
+| iOS: large text and sizes | Status, Peers, Rules, first run | `design/screens/ScreenIosSizes.dc.html` | 200 %, the largest size, iPhone SE, Pro Max, landscape |
+| iOS: if the trial says no | The screens that would change | `design/screens/ScreenIosTrial.dc.html` | see "What depends on the trial" |
 
 ### Scoped exceptions
 
@@ -499,6 +521,56 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 - **Targets:** 48 dp at least. The radio and the button in a hub row are separate targets.
 - **Updates (M2.7):** one group in Settings. The middle row says how things stand, and the last row holds the one action for it. The Google Play build has no switch and no check. The Updates notification channel is silent, and each of its two notifications shows once per release.
 
+**iOS (v0.3 M7.1), SwiftUI with the HIG:** iOS 26 and later, iPhone only, through TestFlight. The Android app is the model: what isn't named here is as there. What iOS allows was checked in Apple's documentation on 2026-12-28.
+- **Navigation:**
+  - A tab bar with Status, Peers, Services and Rules (`power`, `person.2`, `server.rack`, `list.bullet`). It stays visible and holds no actions.
+  - Status has an inline title "Status" and one toolbar button, More (`ellipsis`): Hubs, Import Bundle…, Diagnostics, then Settings. The other views have a large title.
+  - Adding is a plus in the toolbar of Services, Rules and Hubs. Rules also has import and export there.
+  - Pages: Hubs, a peer, Settings, Network, Diagnostics, licenses. Sheets: exit route, my address, a rule, a service, with Cancel on the left and the action on the right. Questions, renaming and removing are alerts.
+- **Liquid Glass:**
+  - The system puts it on the tab bar, toolbars, sheets, menus and alerts. Lists, cards and buttons inside the content have none.
+  - The one custom glass control is the round button while connected: `glassEffect(.regular.tint(…))` with the tunnel color, and one still ring around it. Off is solid ink, connecting a teal ring, down a red tint with a red edge.
+  - With Reduce Transparency or Increase Contrast the round button is a solid fill, and cards and bars have a 2 pt edge with Increase Contrast. An iOS 27 user can make glass clearer, so the label is checked at both ends of that slider.
+- **Status:** the round button (152 pt), the state, the routes, the profile picker (`.segmented`, at least 44 pt high), then one group: Hubs (from two hubs up), my address with Copy and a menu, Exit route, Network, Rules. With a problem, the Hubs row has the count and the hub's name under its title.
+- **iOS's own VPN switch** knows only on and off:
+
+| What happened | What Status shows |
+|---|---|
+| Off, but always rules or kept services are active | "Off · 3 rules active", and "iOS shows its VPN sign while rules are active." |
+| The VPN was turned off in iOS's Settings and stays off | "Off" / "Turned off in iOS's Settings"; with always rules also a notice and "Turn Rules Back On" |
+| Another app's VPN took over | "Off" and the notice "Another VPN is on". Connecting GrouPN turns the other one off, so nothing asks first |
+| The permission was refused, or the VPN was deleted in iOS's Settings | The page "GrouPN needs the VPN permission" with Try Again and Open iOS Settings |
+
+- **Keep GrouPN on:** the first switch in Settings, on from the start. It is iOS's connect on demand. Disconnect in GrouPN turns that off first and Connect turns it on again; otherwise the VPN would come right back. There is no switch that blocks traffic outside the VPN.
+- **Use GrouPN on:** all networks, or only some, each with a switch. Wi-Fi names need no location permission while GrouPN's VPN is installed. A network is listed once the iPhone has joined it with GrouPN installed.
+- **Rules:** domains, addresses, ranges and ports. There are no app rules: iOS allows them only on managed devices. An imported file's app rules are left out, and the message says how many and why.
+- **Local network:** the switch and the lines about hubs, as elsewhere. No permission is asked: the VPN extension has access without it. The app itself never contacts an address on the LAN; it asks the extension.
+- **Services on this iPhone:** as on Android, with a line that peers reach a service only while its app is open.
+- **A bundle file** opens in GrouPN from AirDrop, Files or Mail, on the review page. "Open a Bundle File" and the camera are the other ways.
+- **The control** (Control Center, Lock Screen, Action button): a toggle for the selected hub with the G state marks as custom symbols, "GrouPN" and the tile's words. It asks to unlock first, on and off. While the iPhone is locked, iOS hides the words. Before the first bundle it opens the app. Settings says how to add it.
+- **Alerts:** passive, asked for without sound. Down, back, a hub down, a hub back, and the build that runs out. None shows while GrouPN is in front.
+- **A build that runs out:** the build carries its own date, since iOS doesn't tell it. Settings > Updates always shows it with Open TestFlight, Diagnostics too. Status shows a notice in the last 14 days, and one alert comes 7 days before.
+- **Type:** the system's text styles: state `.title` bold, page titles `.largeTitle`, rows `.body`, second lines `.subheadline`, hints `.footnote`, addresses `.body.monospaced()`.
+- **Large text:** from the first accessibility size on
+  - a row stacks: its title, its value under it, its buttons below, with the arrow or the menu on the right;
+  - the profile picker becomes three rows;
+  - the round button keeps only its glyph, and its word stands under it;
+  - a domain breaks after a dot, never inside a word.
+- **Sizes:** drawn for 375 x 667 to 440 x 956 points. Landscape and an open iPhone Duo have the same screens in one column, 520 pt wide at most. Every page scrolls.
+
+**What depends on the trial (v0.3 M7.2).** The memory of a VPN extension is limited, and Apple doesn't say how. `ScreenIosTrial.dc.html` shows the other side of each point:
+
+| If this doesn't work | The design becomes |
+|---|---|
+| Several hubs at once | One hub connected at a time: selecting one switches. No Connect per hub, no count, no Through in rules |
+| Always rules while GrouPN is off | "Off" / "Always rules wait until you connect", and a notice on Rules |
+| The Full profile with many connections | The profiles stay. When iOS stopped GrouPN several times, a notice offers LAN |
+| Always rules on a network that wasn't chosen | GrouPN is fully off there, and the note under the networks says so |
+| Names | Full names only, or "Names don't work on this iPhone now" |
+| The local network | No switch, no words on Peers, no Path row |
+| The control, or alerts from the extension | Their part of Settings goes, and the question about notifications with it |
+| Services on this iPhone | That part of Services goes |
+
 ### Token mapping per toolkit
 
 | Token | Windows (XAML resource) | macOS (asset color) | GNOME (GTK CSS name) |
@@ -513,10 +585,21 @@ Which adapter GrouPN uses, and which ones an app prefers. The first part was bui
 
 Neutral roles use the toolkit's own semantic colors where they exist (left columns). The GrouPN tokens hold the values the mockups use and the values for custom pieces.
 
+iOS, asset colors with Any, Dark and High Contrast appearances (`design/tokens/tokens.ios.json` has the values that differ from the shared ones):
+
+| Token | iOS | Note |
+|---|---|---|
+| `color.bg.window` | `systemGroupedBackground` | |
+| `color.surface.card` | `secondarySystemGroupedBackground` | Cards have a 26 pt radius, as iOS 26 lists do |
+| `color.fg.default` | `.primary` | |
+| `color.fg.muted` | `GrouPN/Muted` | Not `.secondary`: that is under 4.5:1 on a card |
+| `color.accent` (iOS only) | `GrouPN/Accent` for text and icons, `GrouPN/AccentFill` for main buttons and switches | iOS blue, darker in light and lighter in dark |
+| `color.tunnel.*`, `color.route.direct`, `color.status.*` | As on macOS, same names | |
+
 ## Content
 
 - Voice: `voice.plain`. Short and specific, active voice, reading grade 7 (copy lint: grade 3.6 overall), no exclamation marks.
-- Case: sentence case on Windows and Android; title case for buttons and menu items on macOS and Linux.
+- Case: sentence case on Windows and Android; title case for buttons and menu items on macOS, iOS and Linux.
 - Tone map: no humor anywhere. Errors say what happened and how to fix it; destructive titles name the verb and the object.
 - Glossary:
   - Preferred terms: VPN, peer, node, phone, profile (LAN, Internet, Full), exit route (REALITY, CDN fallback), always via VPN, never via VPN, rule (never "entry"), bundle, service, admin, sign (an admin change), go direct.
@@ -588,6 +671,18 @@ Neutral roles use the toolkit's own semantic colors where they exist (left colum
   - Limit: "A peer can have 8 more names at most. Remove one to add another."
   - Old hub: "home needs a newer version to give peers more names."
   - Revoke: "Its names bank and files become free."; one name: "Its name bank becomes free."
+- Canonical strings for iOS. Every other text is Android's, with "this iPhone" for "this phone", "iOS" for "Android", and title case on buttons and menu items:
+  - Status: "iOS shows its VPN sign while rules are active."; "Turned off in iOS's Settings"; "Always rules are off too" / "They need GrouPN's VPN, and iOS has turned it off." / "Turn Rules Back On"
+  - Another VPN: "Nothing goes through GrouPN"; "Another VPN is on" / "iOS runs one VPN at a time. When you connect GrouPN, the other one turns off."; route: "Everything · not through GrouPN"
+  - Permission: "Let GrouPN set up a VPN" / "GrouPN uses iOS's VPN to reach your peers and send internet traffic through your server. iOS asks you next. Choose Allow." / "Set Up the VPN"; refused: "iOS didn't let GrouPN set up its VPN, so it can't connect. Try again and choose Allow." / "Open iOS Settings"
+  - Notifications: "GrouPN tells you when the VPN drops and when it is back. The alerts make no sound."
+  - Keep GrouPN on: "iOS starts GrouPN again after a restart, or if it stopped." / "To turn the VPN off, use Disconnect in GrouPN. Turned off in iOS's Settings, it comes back by itself."
+  - Networks: "GrouPN runs on every Wi-Fi network and on mobile data."; "Not one of yours. GrouPN is off here."; "On other networks GrouPN turns off by itself; always rules and kept services still work. A Wi-Fi network shows here once this iPhone has joined it with GrouPN installed."
+  - Rules: "2 app rules were left out. iOS doesn't let GrouPN choose apps."; "Use a port from 1 to 65535, such as tcp/443."; empty: "Add a domain, address or port that should always use the VPN, even while GrouPN is off. Or add one that should never use it."
+  - Services: "iOS pauses apps in the background. Peers reach a service only while its app is open."
+  - Control Center: "Turn GrouPN on and off from Control Center" / "Open Control Center, tap the plus, then Add a Control, and choose GrouPN. It works on the Lock Screen and the Action button too."
+  - Updates: "TestFlight updates GrouPN" / "This build works until 28 March 2027." / "Open TestFlight"; on Status and as an alert: "GrouPN stops opening on 28 March" / "Install the newer build from TestFlight before then."
+  - If the trial says no: "An iPhone connects to one hub at a time. Select another one to switch to it."; "Always rules wait until you connect"; "Rules work while GrouPN is connected" / "While it is off, always rules go direct on an iPhone."; "iOS stopped GrouPN 2 times today" / "Full carries every connection, and iOS gives a VPN little memory. LAN needs the least." / "Use LAN"; "Names don't work on this iPhone now" / "Another DNS setting on this iPhone answers first. Turn it off in iOS's Settings, or use the address."
 
 ### Content needed
 
@@ -639,6 +734,14 @@ Skipped (S18, D019): GrouPN shows no charts. Diagnostics shows plain numbers. If
   - Linux: with large text in a narrow window the addresses of a peer stand under its name, as the buttons of a hub do. The hero, its label and the rule tags are sized in points, so they grow with the text. A dialog's main button shortens its label before it widens the dialog.
   - Left as it is: on Windows a rule's detail line is cut after two lines, and "Reachable" on Services touches the edge of its half; on Android a word breaks beside "Add a service".
 - macOS, checked 2026-12-27 with Increase Contrast and Keyboard navigation, in the look the release has: Tab reaches every control on Status, Peers, Hubs and in the names editor. The title bar's buttons carry their names themselves, since a toolbar drops a label's text in that look.
+- iOS, checked on the sheets 2026-12-28: 67 color pairs pass in light, dark, and both with Increase Contrast. No text is cut off at the default size, at 200 % and at the largest accessibility size. Real glass, VoiceOver and touch wait for the app (M7.4).
+  - Targets are at least 44 x 44 pt; the radio and the button of a hub are separate ones.
+  - VoiceOver order on Status: the title, More, a notice about the build, the round button, the state, any other notice, the routes as one element, the profile, then the rows from top to bottom, and the tab bar last.
+  - The round button's name is its action, and the state beside it is announced when it changes, as on the other systems. The check in a sheet's corner has the action's name ("Add Rule", "Change Address").
+  - A row is one element with its lines; its Copy button and its menu are separate ("Copy 10.66.0.21", "More for my address"). Rule tags read "Always via VPN" and "Never via VPN", an inactive one "Always via VPN, inactive".
+  - The control reads "GrouPN" and its words. Its state is in the symbol's shape too, not only in its color.
+  - Reduce Motion: the ring around the round button is still in any case, connecting has no pulse, and states change at once.
+  - After a sheet or alert closes, the focus goes back to what opened it; after Remove, to the next row.
 - Accepted exceptions: none.
 - Tests run at lock: listed in `design/_archive/transcript.md` under S20; per-platform screen-reader and keyboard passes belong to M6.2.
 
@@ -739,3 +842,4 @@ Paths as in the tables above. The agent merges and sorts the devices (`ListDevic
 | 2026-12-26 | Network adapters recorded as built in v0.2, and adapters for apps: a second part of that page, its dialog, the warning on Windows and macOS, the off state and the import | v0.3 M4.2a; Mehran approved all screens | D048-D052 |
 | 2026-12-27 | Peer names: a line in the list, the Names part of a peer's page, a second tray submenu, the editor for names set by hand, and the texts for Android 17 without the local network permission | v0.3 M5.2a; Mehran approved all screens | D053-D058 |
 | 2026-12-27 | Four colors for dark with Increase Contrast on macOS (`tokens.hc.dark.json`); large text and contrast checked in the apps | v0.3 M6.1; macOS lightens the cards there; Mehran approved the colors from a before-and-after picture | none (two-way, no decision reopened) |
+| 2026-12-28 | The iOS app: every screen of the Android app for the iPhone in Liquid Glass, what iOS does differently, the control, a build that runs out, and what changes if the trial of the core fails | v0.3 M7.1; Mehran approved all screens | D059-D067 |

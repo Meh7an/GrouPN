@@ -1,0 +1,78 @@
+{
+  "$description": "GrouPN on iOS: the colors that differ from tokens.json, tokens.dark.json, tokens.hc.json and tokens.hc.dark.json, one group per appearance, same paths inside. Everything else is the shared value or iOS's own semantic color (DESIGN.md, Token mapping). The accent is iOS blue, darker in light and lighter in dark, so that small text on cards and grey buttons is at 4.5:1 or more. Checked 2026-12-28: 67 of 67 pairs.",
+  "light": {
+    "color": {
+      "accent": {
+        "fg": {"$type": "color", "$value": "#0059c2"},
+        "fill": {"$type": "color", "$value": "#0061d1"}
+      },
+      "surface": {
+        "control": {"$type": "color", "$value": "#e4e5ea"}
+      },
+      "status": {
+        "down": {
+          "bg": {"$type": "color", "$value": "#fbe9e7"}
+        },
+        "bypassed": {
+          "bg": {"$type": "color", "$value": "#fcf0dc"}
+        }
+      }
+    }
+  },
+  "dark": {
+    "color": {
+      "accent": {
+        "fg": {"$type": "color", "$value": "#6cb2ff"},
+        "fill": {"$type": "color", "$value": "#1a69dc"},
+        "tab": {"$type": "color", "$value": "#a9d1ff"}
+      },
+      "fg": {
+        "muted": {"$type": "color", "$value": "#a3adb4"}
+      },
+      "border": {
+        "control": {"$type": "color", "$value": "#7b848b"}
+      },
+      "surface": {
+        "control": {"$type": "color", "$value": "#2f2f32"}
+      },
+      "status": {
+        "down": {
+          "bg": {"$type": "color", "$value": "#3a1d1b"}
+        },
+        "bypassed": {
+          "bg": {"$type": "color", "$value": "#36280f"}
+        }
+      }
+    }
+  },
+  "contrast": {
+    "color": {
+      "accent": {
+        "fg": {"$type": "color", "$value": "#003f8f"},
+        "fill": {"$type": "color", "$value": "#003f8f"}
+      },
+      "status": {
+        "down": {
+          "fg": {"$type": "color", "$value": "#8c1d18"}
+        },
+        "bypassed": {
+          "fg": {"$type": "color", "$value": "#5e3800"}
+        }
+      }
+    }
+  },
+  "darkContrast": {
+    "color": {
+      "accent": {
+        "fg": {"$type": "color", "$value": "#a9d1ff"},
+        "fill": {"$type": "color", "$value": "#0a4ba8"}
+      },
+      "fg": {
+        "muted": {"$type": "color", "$value": "#e8ecef"}
+      },
+      "border": {
+        "control": {"$type": "color", "$value": "#e8ecef"}
+      }
+    }
+  }
+}

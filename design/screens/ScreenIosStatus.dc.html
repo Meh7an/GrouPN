@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Status on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2320px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="5"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2320,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const address = { over: 'My address', title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' };
+const cards = (rules, network) => ({ k: 'group', rows: [address, { title: 'Exit route', value: 'REALITY', chev: true }, { title: 'Network', value: network ?? 'Wi-Fi', chev: true }, { title: 'Rules', value: rules, chev: true }] });
+const seg = (disabled) => ({ k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2, disabled });
+const page = (blocks) => ({ title: 'Status', tab: 0, actions: ['dots'], blocks });
+return { phones: [
+  { name: 'Connected', screen: page([
+    { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected', sub: 'Full profile · since 09:14' },
+    { k: 'routes', lines: [['through', 'LAN · through the VPN'], ['through', 'Internet · through REALITY'], ['direct', '2 never rules · direct']] },
+    seg(), cards('3 always, 2 never')]) },
+  { name: 'Connecting', screen: page([
+    { k: 'hero', kind: 'wait', button: 'Cancel', title: 'Connecting…', sub: 'Full profile' },
+    { k: 'routes', lines: [['waiting', 'Starting the tunnel to the server']] },
+    seg(true), cards('3 always, 2 never')]) },
+  { name: 'Off', screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'Off', sub: 'Nothing goes through the VPN' },
+    { k: 'routes', lines: [['direct', 'Everything · direct']] },
+    seg(), cards('No rules')]) },
+  { name: 'Off with always rules', screen: page([
+    { k: 'hero', kind: 'off', button: 'Connect', title: 'Off · 3 rules active', sub: 'Always rules still use the VPN' },
+    { k: 'routes', lines: [['through', '3 always rules · through REALITY'], ['direct', 'Everything else · direct']] },
+    { k: 'text', small: true, center: true, body: 'iOS shows its VPN sign while rules are active.' },
+    seg(), cards('3 always, 2 never')]) },
+  { name: 'VPN down', screen: page([
+    { k: 'hero', kind: 'down', button: 'Disconnect', title: 'VPN down', sub: 'Full profile' },
+    { k: 'routes', lines: [['dead', 'LAN · unreachable until it is back'], ['waiting', 'Internet · waiting for the tunnel'], ['bypass', '3 always rules · direct for now'], ['direct', '2 never rules · direct']] },
+    seg(), cards('3 always, 2 never')]) },
+] };
+}
+}
+</script>
+</body>
+</html>

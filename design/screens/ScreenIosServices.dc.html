@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Services on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1868px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="4"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1868,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const service = (title, address, port, ...rest) => ({ title, strong: true, lines: [{ text: address + ':' + port, mono: true }, ...rest], btn: { label: 'Copy', name: 'Copy ' + address + ':' + port }, more: 'Access for ' + title });
+const reach = 'Reachable · Follows the profile';
+const line = { k: 'line', text: '3 services on home', link: 'Change Hub' };
+const nas = { k: 'group', head: 'nas-04', rows: [service('File share', '10.66.0.24', '445', reach), service('Photos', '10.66.0.24', '8080', 'Reachable · Always, set by you')] };
+const desk = { k: 'group', head: 'desk-01', rows: [service('Remote desktop', '10.66.0.22', '3389', { text: 'Not reachable', tone: 'down', icon: 'warn' }, 'Follows the profile')] };
+const mine = { k: 'group', head: 'This iPhone', rows: [{ title: 'Web server', strong: true, lines: ['TCP 8080', 'Announced to peers'], sw: true, more: 'More for Web server' }], foot: 'iOS pauses apps in the background. Peers reach a service only while its app is open.' };
+const page = (more, blocks) => ({ large: 'Services', tab: 2, actions: ['plus'], plusName: 'Add a service', blocks: blocks ?? [line, nas, desk, mine], ...more });
+return { phones: [
+  { name: 'Services', screen: page({}) },
+  { name: 'Access for one service', screen: page({ menu: { name: 'Access for Photos', top: 344, w: 320, items: [{ head: 'Access on this iPhone' }, { label: "nas-04's choice: follows the profile" }, { label: 'Follows the profile' }, { label: 'Also in the Internet profile' }, { label: 'Always, even while off', icon: 'check' }, { label: 'Only while home is selected', line: true }] } }) },
+  { name: 'Add a service', screen: page({ sheet: { title: 'Add a service', right: 'Add', top: 150, blocks: [
+    { k: 'field', label: 'Name', value: 'Web server', hint: 'Peers see this name.' }, { k: 'seg', head: 'Protocol', label: 'Protocol', items: ['TCP', 'UDP'], sel: 0 }, { k: 'field', label: 'Port', value: '8080', mono: true, hint: 'A number from 1 to 65535.' },
+    { k: 'group', head: 'Access for peers', rows: [{ title: 'Follows their profile', check: true }, { title: 'Also in their Internet profile' }, { title: 'Always, even while their GrouPN is off' }], foot: 'Each peer can change this for itself.' },
+    { k: 'group', rows: [{ title: 'Announce to peers', sw: true }] }] } }) },
+  { name: 'No services yet', screen: page({}, [{ ...line, text: 'Services on home' }, { k: 'group', rows: [{ title: 'No peer announces a service yet.', off: true }] }, { k: 'group', head: 'This iPhone', rows: [{ title: 'This iPhone announces no services.', off: true }, { title: 'Add a Service', act: true }] }]) },
+] };
+}
+}
+</script>
+</body>
+</html>

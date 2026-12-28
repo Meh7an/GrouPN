@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>GrouPN outside its app on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 1868px; height: 690px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 17px; line-height: 22px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 52px">
+  <section style="display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">The control in Control Center</h2>
+    <div style="flex-grow: 1; box-sizing: border-box; padding: 32px; border-radius: 40px; background: #33404a; color: #ffffff; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 26px 24px; align-content: start">
+      <sc-for list="{{controls}}" as="c" hint-placeholder-count="8"><div style="display: flex; flex-direction: column; gap: 8px"><span style="font-size: 15px; line-height: 20px; color: #dbe2e7">{{c.name}}</span><button role="switch" aria-checked="{{c.checked}}" aria-label="{{c.spoken}}" style="width: 100%; min-height: 76px; box-sizing: border-box; padding: 10px 18px 10px 12px; border: none; border-radius: 38px; background: rgba(20,25,28,0.55); color: #ffffff; font: inherit; text-align: left; cursor: pointer; display: flex; align-items: center; gap: 14px"><span aria-hidden="true" style="width: 52px; height: 52px; flex-shrink: 0; border-radius: 50%; background: {{c.disc}}; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="42" height="42" viewBox="0 0 16 16" fill="none" stroke="{{c.ink}}" stroke-width="1.5" stroke-linecap="round"><path d="{{c.ring}}" stroke-dasharray="{{c.dash}}"></path><path d="{{c.bar}}"></path><circle cx="8" cy="8" r="{{c.r}}" fill="{{c.node}}" stroke-width="{{c.edge}}"></circle></svg></span><span style="min-width: 0; display: flex; flex-direction: column"><span style="font-weight: 600">GrouPN</span><span style="font-size: 15px; line-height: 20px; color: #dbe2e7">{{c.value}}</span></span></button></div></sc-for>
+    </div>
+  </section>
+  <section style="display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">Alerts in Notification Center, without sound</h2>
+    <div style="flex-grow: 1; box-sizing: border-box; padding: 32px; border-radius: 40px; background: #33404a; display: flex; flex-direction: column; gap: 12px">
+      <sc-for list="{{alerts}}" as="a" hint-placeholder-count="5"><article style="padding: 14px 18px; border-radius: 28px; background: rgba(248,249,250,0.94); display: flex; align-items: center; gap: 14px"><svg role="img" aria-label="GrouPN" width="42" height="42" viewBox="0 0 48 48" style="flex-shrink: 0"><rect width="48" height="48" rx="11" fill="#00646e"></rect><path d="M30.600 17.400A9.300 9.300 0 1 0 33.300 24H24" fill="none" stroke="#ffffff" stroke-width="3.400" stroke-linecap="round"></path><circle cx="24" cy="24" r="2.700" fill="#ffffff"></circle></svg><div style="min-width: 0; flex-grow: 1; display: flex; flex-direction: column"><div style="display: flex; justify-content: space-between; gap: 12px"><h3 style="margin: 0; font-size: 17px; line-height: 22px; font-weight: 600">{{a.title}}</h3><span style="font-size: 13px; line-height: 22px; color: #545c63">{{a.when}}</span></div><p style="margin: 0; font-size: 15px; line-height: 20px">{{a.body}}</p></div></article></sc-for>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1868,"height":690}}'>
+class Component extends DCLogic {
+renderVals() {
+const on = { checked: 'true', disc: '#7bcdd9', ink: '#00363c', node: '#00363c', ring: 'M11.302 4.698A4.67 4.67 0 1 0 12.67 8H10', bar: 'M8 8h.01', r: 1.6, edge: 0, dash: 'none' };
+const off = { checked: 'false', disc: 'rgba(255,255,255,0.18)', ink: '#ffffff', node: 'none', ring: 'M11.302 4.698A4.67 4.67 0 1 1 4.698 4.698', bar: 'M8 2V5.5', r: 1.75, edge: 1, dash: 'none' };
+const item = (look, name, value) => ({ ...look, name, value, spoken: 'GrouPN, ' + value });
+return {
+  controls: [
+    item(on, 'Connected', 'Connected · Full'), item(off, 'Off', 'Off'),
+    item({ ...on, dash: '0.1 2.6' }, 'Connecting', 'Connecting…'), item({ ...off, node: '#ffffff', bar: 'M8 2V6.4', r: 1.6, edge: 0, dash: '0.75 3' },'Off with always rules', 'Off · 3 rules active'),
+    item({ ...on, disc: '#ff8f85', ink: '#3a0805', node: '#3a0805', dash: '0.1 2.6' }, 'VPN down', 'VPN down'), item(on, 'Several hubs', 'home · Full'),
+    item(off, 'Selected hub off, another one on', 'home off · office on'), item(off, 'Before the first bundle; a tap opens GrouPN', 'Import a bundle first'),
+  ],
+  alerts: [
+    { title: 'VPN down', body: 'Always rules go direct until it is back.', when: '14:02' }, { title: 'VPN is back', body: 'Always rules use the VPN again.', when: '14:05' },
+    { title: "office can't be reached", body: 'home stays connected. 1 rule that uses office is skipped until it answers.', when: '16:40' }, { title: 'office is back', body: '1 rule uses office again.', when: '16:52' },
+    { title: 'GrouPN stops opening on 28 March', body: 'Install the newer build from TestFlight before then.', when: '21 March' },
+  ],
+};
+}
+}
+</script>
+</body>
+</html>

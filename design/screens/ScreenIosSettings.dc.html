@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="6"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const page = (large, blocks, more) => ({ back: 'Back', large, blocks, ...more });
+const now = (name, note, icon) => ({ k: 'group', rows: [{ icon: icon ?? 'wifi', title: name, strong: true, lines: [note] }] });
+const which = (only) => ({ k: 'group', head: 'Use GrouPN on', rows: [{ title: 'All networks', check: !only }, { title: 'Only these networks', check: only }] });
+const detail = (title, value, valueMono) => ({ title, value, valueMono });
+return { phones: [
+  { name: 'Settings', screen: page('Settings', [
+    { k: 'group', rows: [{ title: 'Keep GrouPN on', lines: ['iOS starts GrouPN again after a restart, or if it stopped.'], sw: true }], foot: "To turn the VPN off, use Disconnect in GrouPN. Turned off in iOS's Settings, it comes back by itself." },
+    { k: 'group', head: 'Networks and alerts', rows: [{ title: 'Use GrouPN on', value: 'All networks', chev: true }, { title: 'Alert when the VPN goes down', lines: ['And when it is back, without sound'], sw: true }] },
+    { k: 'group', head: 'Local network', rows: [{ title: 'Use the local network between devices', lines: ['Devices on the same network reach each other without the hub, still encrypted.', 'Turning this off can pause traffic between them for a few seconds.'], sw: true }, { icon: 'info', title: 'office has this turned off', lines: ['Its devices reach each other through office.'] }] }]) },
+  { name: 'Settings, further down', screen: page(null, [
+    { k: 'group', head: 'Control Center', rows: [{ title: 'Turn GrouPN on and off from Control Center', lines: ['Open Control Center, tap the plus, then Add a Control, and choose GrouPN. It works on the Lock Screen and the Action button too.'] }] },
+    { k: 'group', head: 'Updates', rows: [{ title: 'TestFlight updates GrouPN', lines: ['This build works until 28 March 2027.'] }, { title: 'Open TestFlight', act: true, chev: 'out' }] },
+    { k: 'group', head: 'About', rows: [{ title: 'Open-source licenses', lines: ['The libraries in GrouPN and their licenses'], chev: true }, { title: 'Version', value: '0.3.6' }] }], { title: 'Settings' }) },
+  { name: 'Network', screen: page('Network', [now('home-wifi', 'In use: tunnel and direct traffic'), which(false), { k: 'text', small: true, body: 'GrouPN runs on every Wi-Fi network and on mobile data.' }]) },
+  { name: 'Only some networks', screen: page('Network', [now('cafe-guest', 'Not one of yours. GrouPN is off here.'), which(true),
+    { k: 'group', head: 'Networks GrouPN runs on', rows: [{ title: 'cafe-guest', lines: ['Now'], sw: false }, { title: 'home-wifi', lines: ['Seen 3 h ago'], sw: true }, { title: 'office-wifi', lines: ['Seen yesterday'], sw: false }, { title: 'Mobile data', sw: true }], foot: 'On other networks GrouPN turns off by itself; always rules and kept services still work. A Wi-Fi network shows here once this iPhone has joined it with GrouPN installed.' }]) },
+  { name: 'Diagnostics', screen: page('Diagnostics', [{ k: 'group', rows: [detail('WireGuard handshake', '12 s ago'), detail('Exit', 'REALITY'), detail('Tunnel address', '10.66.0.21', true), detail('MTU', '1280'), detail('Underlying network', 'Wi-Fi'), detail('Connect on demand', 'On'), detail('Memory in use', '[from the trial]'), detail('Sent / received', '182 MB / 1204 MB'), detail('Build', '0.3.6, until 28 March 2027')] }, { k: 'button', label: 'Copy Details', icon: 'copy' }, { k: 'button', label: 'Share Logs…', icon: 'share' }]) },
+  { name: 'Licenses', screen: page(null, [{ k: 'text', body: "This page shows the notices file that ships with the app: every library's name, version and license text." }, { k: 'group', rows: [{ title: '[Notices for iOS, written at build time]', off: true }] }], { title: 'Licenses' }) },
+] };
+}
+}
+</script>
+</body>
+</html>

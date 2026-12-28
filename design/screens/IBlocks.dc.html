@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iPhone content blocks</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+input::placeholder{color:inherit;opacity:0.72}
+</style>
+</helmet>
+<div style="display: flex; flex-direction: column; min-height: {{min}}px; gap: {{f.gap}}px; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; color: {{t.fg}}; font-size: {{f.body}}px; line-height: {{f.bodyL}}px">
+  <sc-for list="{{items}}" as="b" hint-placeholder-count="4">
+    <sc-if value="{{b.isHero}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; align-items: center; gap: 14px; padding-top: 14px">
+        <div style="position: relative; width: {{f.hero}}px; height: {{f.hero}}px">
+          <sc-if value="{{b.on}}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="position: absolute; inset: -12px; border-radius: 50%; border: 2px solid {{t.tunnel}}; opacity: 0.28"></span></sc-if>
+          <button aria-label="{{b.button}}" style="position: relative; width: 100%; height: 100%; box-sizing: border-box; border: {{b.border}}; border-radius: 50%; background: {{b.fill}}; box-shadow: {{b.shine}}; color: {{b.ink}}; font: inherit; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px"><svg aria-hidden="true" width="{{f.glyph}}" height="{{f.glyph}}" viewBox="0 0 24 24" fill="none" stroke="{{b.ink}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="{{b.glyph}}"></path></svg><sc-if value="{{f.inside}}" hint-placeholder-val="{{ true }}"><span>{{b.button}}</span></sc-if></button>
+        </div>
+        <sc-if value="{{f.below}}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="font-weight: 600">{{b.button}}</span></sc-if>
+        <div role="status" style="display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px"><span style="font-size: {{f.state}}px; line-height: {{f.stateL}}px; font-weight: 700; color: {{b.titleInk}}; overflow-wrap: anywhere">{{b.title}}</span><span style="font-size: {{f.sub}}px; line-height: {{f.subL}}px; color: {{t.muted}}">{{b.sub}}</span></div>
+      </div>
+    </sc-if>
+    <sc-if value="{{b.isRoutes}}" hint-placeholder-val="{{ false }}">
+      <figure aria-label="{{b.label}}" style="margin: 0; padding: 14px 20px; border-radius: 26px; background: {{t.card}}; border: {{t.edge}}; display: flex; flex-direction: column; gap: 8px">
+        <sc-for list="{{b.lines}}" as="r" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 10px"><span aria-hidden="true" style="width: 10px; height: 10px; flex-shrink: 0; border-radius: 50%; background: {{t.fg}}"></span><span aria-hidden="true" style="width: {{f.route}}px; flex-shrink: 0; border-top: 3px {{r.line}} {{r.color}}"></span><span aria-hidden="true" style="width: 11px; height: 11px; flex-shrink: 0; box-sizing: border-box; border-radius: {{r.round}}; background: {{r.node}}; border: 2px solid {{r.color}}"></span><span style="font-size: {{f.sub}}px; line-height: {{f.subL}}px">{{r.label}}</span></div></sc-for>
+      </figure>
+    </sc-if>
+    <sc-if value="{{b.isSeg}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <sc-if value="{{b.head}}" hint-placeholder-val="{{ false }}"><span style="padding: 0 20px; font-size: {{f.sub}}px; line-height: {{f.subL}}px; font-weight: 600; color: {{t.muted}}">{{b.head}}</span></sc-if>
+        <div role="radiogroup" aria-label="{{b.label}}" style="display: flex; flex-direction: {{f.segDir}}; padding: 3px; border-radius: {{f.segR}}px; background: {{t.fill}}; border: {{t.edge}}; opacity: {{b.dim}}"><sc-for list="{{b.items}}" as="s" hint-placeholder-count="3"><button role="radio" aria-checked="{{s.checked}}" style="flex: 1 1 0; min-height: 44px; border: none; border-radius: 22px; background: {{s.bg}}; box-shadow: {{s.shadow}}; color: {{t.fg}}; font: inherit; font-size: {{f.sub}}px; font-weight: {{s.weight}}; cursor: pointer">{{s.label}}</button></sc-for></div>
+      </div>
+    </sc-if>
+    <sc-if value="{{b.isGroup}}" hint-placeholder-val="{{ true }}">
+      <section style="display: flex; flex-direction: column; gap: 7px">
+        <sc-if value="{{b.head}}" hint-placeholder-val="{{ false }}"><h3 style="margin: 0; padding: 0 20px; font-size: {{f.sub}}px; line-height: {{f.subL}}px; font-weight: 600; color: {{t.muted}}">{{b.head}}</h3></sc-if>
+        <sc-if value="{{b.intro}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 20px; font-size: {{f.cap}}px; line-height: {{f.capL}}px; color: {{t.muted}}">{{b.intro}}</p></sc-if>
+        <div style="border-radius: 26px; background: {{t.card}}; border: {{t.edge}}; overflow: hidden; display: flex; flex-direction: column">
+          <sc-for list="{{b.rows}}" as="r" hint-placeholder-count="3">
+            <div style="display: flex; flex-direction: {{f.dir}}; align-items: {{f.align}}; gap: {{r.gap}}px; min-height: 52px; box-sizing: border-box; padding: {{r.pad}}; border-top: {{r.top}}">
+              <sc-if value="{{r.tag}}" hint-placeholder-val="{{ false }}"><span aria-label="{{r.tag.name}}" style="flex-shrink: 0; min-width: 84px; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 3px 9px; border-radius: 14px; border: 1px solid {{r.tag.color}}; font-size: {{f.cap}}px; line-height: {{f.capL}}px; font-weight: 600; color: {{r.tag.color}}"><span aria-hidden="true" style="width: 13px; border-top: 2px {{r.tag.line}} {{r.tag.color}}"></span>{{r.tag.label}}</span></sc-if>
+              <div style="flex-grow: 1; min-width: 0; max-width: 100%; display: flex; align-items: {{f.align}}; gap: {{r.leadGap}}px">
+              <sc-if value="{{r.radio}}" hint-placeholder-val="{{ false }}"><button role="radio" aria-checked="{{r.radio.checked}}" aria-label="{{r.radio.name}}" style="width: 44px; height: 44px; margin: -4px -8px -4px -12px; flex-shrink: 0; padding: 0; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><span aria-hidden="true" style="width: 24px; height: 24px; box-sizing: border-box; border-radius: 50%; border: {{r.radio.ring}}; background: {{r.radio.fill}}; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{r.radio.tick}}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></span></button></sc-if>
+              <sc-if value="{{r.dot}}" hint-placeholder-val="{{ false }}"><span aria-hidden="true" style="width: {{f.dot}}px; height: {{f.dot}}px; margin-top: {{f.dotTop}}px; flex-shrink: 0; box-sizing: border-box; border-radius: 50%; background: {{r.dot.fill}}; border: 2px {{r.dot.line}} {{r.dot.color}}"></span></sc-if>
+              <sc-if value="{{r.icon}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="{{r.iconInk}}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{r.icon}}"></path></svg></sc-if>
+              <div style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">
+                <sc-if value="{{r.over}}" hint-placeholder-val="{{ false }}"><span style="font-size: {{f.cap}}px; line-height: {{f.capL}}px; color: {{t.muted}}">{{r.over}}</span></sc-if>
+                <sc-if value="{{r.plain}}" hint-placeholder-val="{{ true }}"><span style="font-family: {{r.face}}; font-weight: {{r.weight}}; color: {{r.ink}}; overflow-wrap: anywhere">{{r.title}}</span></sc-if>
+                <sc-if value="{{r.go}}" hint-placeholder-val="{{ false }}"><a href="#" style="font-weight: {{r.weight}}; color: {{r.ink}}; text-decoration: none; overflow-wrap: anywhere">{{r.title}}</a></sc-if>
+                <sc-for list="{{r.lines}}" as="l" hint-placeholder-count="1"><span style="display: flex; align-items: flex-start; gap: 5px; font-size: {{f.sub}}px; line-height: {{f.subL}}px; color: {{l.color}}"><sc-if value="{{l.icon}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="{{l.color}}" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0; margin-top: 3px"><path d="{{l.icon}}"></path></svg></sc-if><span style="min-width: 0; font-family: {{l.face}}">{{l.text}}</span></span></sc-for>
+                <sc-if value="{{r.under}}" hint-placeholder-val="{{ false }}"><button aria-label="{{r.under.name}}" style="align-self: flex-start; min-height: 36px; margin: 6px 0 4px; padding: 0 16px; border: {{t.edge2}}; border-radius: 22px; background: {{r.under.bg}}; color: {{r.under.ink}}; font: inherit; font-size: {{f.sub}}px; font-weight: 600; cursor: pointer">{{r.under.label}}</button></sc-if>
+              </div>
+              </div>
+              <sc-if value="{{r.tail}}" hint-placeholder-val="{{ true }}"><div style="flex: {{r.tailFlex}}; min-width: 0; align-self: {{f.tailAt}}; display: flex; align-items: center; justify-content: {{r.tailJustify}}; gap: 12px">
+              <sc-if value="{{r.value}}" hint-placeholder-val="{{ false }}"><span style="min-width: 0; text-align: {{f.valueA}}; color: {{t.muted}}; font-family: {{r.valueFace}}; overflow-wrap: anywhere">{{r.value}}</span></sc-if>
+              <sc-if value="{{r.btn}}" hint-placeholder-val="{{ false }}"><button aria-label="{{r.btn.name}}" style="flex-shrink: 0; min-height: 36px; margin: 4px 0; padding: 0 16px; border: {{t.edge2}}; border-radius: 22px; background: {{r.btn.bg}}; color: {{r.btn.ink}}; font: inherit; font-size: {{f.sub}}px; font-weight: 600; cursor: pointer">{{r.btn.label}}</button></sc-if>
+              <sc-if value="{{r.sw}}" hint-placeholder-val="{{ false }}"><button role="switch" aria-checked="{{r.sw.checked}}" aria-label="{{r.sw.name}}" style="width: 64px; height: 44px; margin: -4px 0; flex-shrink: 0; padding: 8px 0; border: none; background: transparent; cursor: pointer"><span aria-hidden="true" style="width: 64px; height: 28px; box-sizing: border-box; padding: 2px; border-radius: 14px; border: {{r.sw.edge}}; background: {{r.sw.bg}}; display: flex; justify-content: {{r.sw.side}}"><span style="width: 38px; height: 100%; border-radius: 12px; background: #ffffff"></span></span></button></sc-if>
+              <sc-if value="{{r.more}}" hint-placeholder-val="{{ false }}"><button aria-label="{{r.more}}" style="width: 44px; height: 44px; margin: -4px -12px -4px -6px; flex-shrink: 0; padding: 0; border: none; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{t.accent}}" stroke-width="3" stroke-linecap="round"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button></sc-if>
+              <sc-if value="{{r.check}}" hint-placeholder-val="{{ false }}"><svg role="img" aria-label="Chosen" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{t.accent}}" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="M5 12.5l4.5 4.5L19 7.5"></path></svg></sc-if>
+              <sc-if value="{{r.chev}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{r.chev}}"></path></svg></sc-if>
+              </div></sc-if>
+            </div>
+          </sc-for>
+        </div>
+        <sc-if value="{{b.foot}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 20px; font-size: {{f.cap}}px; line-height: {{f.capL}}px; color: {{t.muted}}">{{b.foot}}</p></sc-if>
+      </section>
+    </sc-if>
+    <sc-if value="{{b.isText}}" hint-placeholder-val="{{ false }}">
+      <div style="padding: 0 {{b.side}}px; display: flex; flex-direction: column; gap: 8px; text-align: {{b.align}}"><sc-if value="{{b.title}}" hint-placeholder-val="{{ true }}"><h2 style="margin: 0; font-size: {{f.large}}px; line-height: {{f.largeL}}px; font-weight: 700; letter-spacing: -0.2px">{{b.title}}</h2></sc-if><sc-if value="{{b.body}}" hint-placeholder-val="{{ true }}"><p style="margin: 0; font-size: {{b.size}}px; line-height: {{b.sizeL}}px; color: {{t.muted}}">{{b.body}}</p></sc-if></div>
+    </sc-if>
+    <sc-if value="{{b.isLine}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: {{f.dir}}; align-items: {{f.align}}; justify-content: space-between; gap: 4px 12px; padding: 0 20px; margin: -6px 0; font-size: {{f.sub}}px; line-height: {{f.subL}}px"><span style="color: {{t.muted}}">{{b.text}}</span><sc-if value="{{b.link}}" hint-placeholder-val="{{ false }}"><a href="#" style="flex-shrink: 0; line-height: 44px; font-weight: 600; color: {{t.accent}}; text-decoration: none">{{b.link}}</a></sc-if></div>
+    </sc-if>
+    <sc-if value="{{b.isButton}}" hint-placeholder-val="{{ false }}">
+      <button style="min-height: 52px; padding: 8px 20px; border: {{b.edge}}; border-radius: 28px; background: {{b.bg}}; color: {{b.ink}}; font: inherit; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 8px"><sc-if value="{{b.icon}}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="{{b.ink}}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="{{b.icon}}"></path></svg></sc-if>{{b.label}}</button>
+    </sc-if>
+    <sc-if value="{{b.isNotice}}" hint-placeholder-val="{{ false }}">
+      <div role="status" style="display: flex; align-items: flex-start; gap: 10px; padding: 14px 18px; border-radius: 26px; background: {{b.bg}}; border: {{t.edge}}"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="{{b.ink}}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0"><path d="{{b.icon}}"></path></svg><div style="min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 600; color: {{b.ink}}">{{b.title}}</span><span style="font-size: {{f.sub}}px; line-height: {{f.subL}}px">{{b.body}}</span><sc-if value="{{b.link}}" hint-placeholder-val="{{ false }}"><a href="#" style="align-self: flex-start; min-height: 32px; display: inline-flex; align-items: center; font-size: {{f.sub}}px; font-weight: 600; color: {{t.accent}}; text-decoration: none">{{b.link}}</a></sc-if></div></div>
+    </sc-if>
+    <sc-if value="{{b.isSearch}}" hint-placeholder-val="{{ false }}">
+      <label style="display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border-radius: 24px; background: {{t.fill}}; border: {{t.edge}}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{t.muted}}" stroke-width="2.4" stroke-linecap="round"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16.2 16.2L21 21"></path></svg><input type="search" aria-label="{{b.label}}" value="{{b.value}}" placeholder="{{b.label}}" style="flex-grow: 1; min-width: 0; padding: 0; border: none; background: transparent; color: {{t.fg}}; font: inherit"></label>
+    </sc-if>
+    <sc-if value="{{b.isField}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px"><label style="display: flex; flex-direction: column; gap: 6px"><span style="padding: 0 20px; font-size: {{f.sub}}px; line-height: {{f.subL}}px; font-weight: 600; color: {{t.muted}}">{{b.label}}</span><span style="display: flex; align-items: center; min-height: 52px; box-sizing: border-box; padding: 0 20px; border-radius: 26px; border: {{b.edge}}; background: {{t.card}}; font-family: {{b.face}}"><sc-if value="{{b.prefix}}" hint-placeholder-val="{{ false }}"><span style="color: {{t.muted}}">{{b.prefix}}</span></sc-if><input value="{{b.value}}" placeholder="{{b.ph}}" style="flex-grow: 1; min-width: 0; width: 100%; padding: 0; border: none; background: transparent; color: {{t.fg}}; font: inherit"></span></label><span style="padding: 0 20px; font-size: {{f.cap}}px; line-height: {{f.capL}}px; color: {{b.hintInk}}">{{b.hint}}</span></div>
+    </sc-if>
+    <sc-if value="{{b.isChips}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px"><sc-if value="{{b.head}}" hint-placeholder-val="{{ false }}"><span style="padding: 0 20px; font-size: {{f.sub}}px; line-height: {{f.subL}}px; font-weight: 600; color: {{t.muted}}">{{b.head}}</span></sc-if><div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{b.items}}" as="c" hint-placeholder-count="3"><button aria-pressed="{{c.on}}" style="min-height: 44px; padding: 0 16px; border: {{t.edge2}}; border-radius: 22px; background: {{c.bg}}; color: {{c.ink}}; font: inherit; font-size: {{f.sub}}px; font-weight: 600; cursor: pointer">{{c.label}}</button></sc-for></div></div>
+    </sc-if>
+    <sc-if value="{{b.isBadge}}" hint-placeholder-val="{{ false }}">
+      <span aria-hidden="true" style="align-self: {{b.at}}; width: 72px; height: 72px; border-radius: 50%; background: {{b.bg}}; display: flex; align-items: center; justify-content: center"><svg aria-hidden="true" width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="{{b.ink}}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="{{b.icon}}"></path></svg></span>
+    </sc-if>
+    <sc-if value="{{b.isLogo}}" hint-placeholder-val="{{ false }}">
+      <svg role="img" aria-label="GrouPN" width="52" height="52" viewBox="0 0 48 48" fill="none" stroke="{{t.tunnel}}" stroke-width="5" stroke-linecap="round"><path d="M33.9 14.1A14 14 0 1 0 38 24H24"></path><circle cx="24" cy="24" r="4" fill="{{t.tunnel}}" stroke="none"></circle></svg>
+    </sc-if>
+    <sc-if value="{{b.isCamera}}" hint-placeholder-val="{{ false }}">
+      <div role="img" aria-label="Camera view, looking for a code" style="position: relative; height: {{b.h}}px; flex-shrink: 0; border-radius: 32px; background: #24272c; color: #ffffff; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; box-sizing: border-box; text-align: center"><sc-if value="{{b.live}}" hint-placeholder-val="{{ true }}"><svg aria-hidden="true" width="190" height="190" viewBox="0 0 190 190" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 46V26A22 22 0 0 1 26 4h20M144 4h20a22 22 0 0 1 22 22v20M186 144v20a22 22 0 0 1-22 22h-20M46 186H26a22 22 0 0 1-22-22v-20"></path></svg><span>Point the camera at the code</span></sc-if><sc-if value="{{b.ask}}" hint-placeholder-val="{{ false }}"><span>{{b.ask}}</span><button style="min-height: 44px; padding: 0 20px; border: none; border-radius: 22px; background: #ffffff; color: #000000; font: inherit; font-weight: 600; cursor: pointer">{{b.button}}</button></sc-if></div>
+    </sc-if>
+    <sc-if value="{{b.isSpace}}" hint-placeholder-val="{{ false }}"><div style="flex-grow: 1"></div></sc-if>
+  </sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"blocks":{"editor":null},"t":{"editor":null},"f":{"editor":null},"$preview":{"width":370,"height":120}}'>
+class Component extends DCLogic {
+renderVals() {
+const t = this.props.t ?? { fg: '#000000', muted: '#545c63', card: '#ffffff', fill: '#e6e7ec', accent: '#0061d1', tunnel: '#00646e', edge: 'none', edge2: 'none', icons: {} };
+const f = this.props.f ?? { gap: 16, body: 17, bodyL: 22, sub: 15, subL: 20, cap: 13, capL: 18, dir: 'row', align: 'center', rowGap: 12 };
+const I = t.icons ?? {};
+const mono = 'ui-monospace, SFMono-Regular, Menlo, monospace';
+const tone = { muted: t.muted, down: t.down, warn: t.bypass, tunnel: t.tunnel, fg: t.fg };
+const route = {
+  through: ['solid', t.tunnel, t.tunnel, '50%'], direct: ['dashed', t.direct, 'transparent', '50%'], waiting: ['dotted', t.direct, 'transparent', '50%'],
+  dead: ['dotted', t.down, 'transparent', '50%'], bypass: ['dashed', t.bypass, t.bypass, '3px'],
+};
+const hero = {
+  on: { on: true, fill: t.heroOn, ink: t.onTunnel, border: t.heroEdge, shine: t.heroShine, glyph: I.power },
+  wait: { fill: t.card, ink: t.tunnel, border: '4px solid ' + t.tunnel, shine: 'none', glyph: I.x },
+  off: { fill: t.fg, ink: t.bg, border: 'none', shine: 'none', glyph: I.power },
+  down: { fill: t.downBg, ink: t.down, border: '3px solid ' + t.down, shine: 'none', glyph: I.power },
+};
+const row = (r, i) => {
+  const face = r.mono ? mono : 'inherit';
+  const act = r.act || r.danger;
+  const lines = (r.lines ?? []).map((l) => (typeof l === 'string' ? { text: l } : l)).map((l) => ({ text: l.text, color: tone[l.tone] ?? t.muted, icon: l.icon ? I[l.icon] : null, face: l.mono ? mono : 'inherit' }));
+  const tag = { always: ['Always', 'Always via VPN', 'solid', t.tunnel], never: ['Never', 'Never via VPN', 'dashed', t.direct], inactive: ['Always', 'Always via VPN, inactive', 'dotted', t.direct] }[r.tag];
+  const dot = { on: [t.tunnel, 'solid', t.tunnel], off: ['transparent', 'solid', t.direct], unknown: ['transparent', 'dotted', t.direct] }[r.dot];
+  const made = r.btn ? { label: r.btn.label, name: r.btn.name ?? r.btn.label, bg: t.fill, ink: t.accent } : null;
+  const soft = (text) => (f.below && text ? text.replace(/[.](?=[a-z])/g, '.' + String.fromCharCode(8203)) : text);
+  return {
+    gap: r.radio === undefined ? f.rowGap : 8, leadGap: r.radio === undefined ? 12 : 8, under: r.btnUnder ? made : null,
+    tailFlex: r.value ? '0 1 auto' : '0 0 auto', tailJustify: r.value || (made && !r.btnUnder) || r.sw !== undefined ? 'space-between' : 'flex-end',
+    tail: Boolean(r.value || (made && !r.btnUnder) || r.sw !== undefined || r.more || r.check || r.chev),
+    title: soft(r.title), over: r.over, lines, face, weight: r.strong || act ? 600 : 400,
+    ink: r.danger ? t.down : r.act ? t.accent : r.off ? t.muted : t.fg,
+    plain: r.title && !r.chev && !act, go: r.title && (r.chev || act), pad: r.radio === undefined ? '8px 20px' : '8px 18px', top: i === 0 ? 'none' : '1px solid ' + t.sep,
+    icon: r.icon ? I[r.icon] : null, iconInk: r.danger ? t.down : r.act ? t.accent : t.muted,
+    radio: r.radio === undefined ? null : { checked: String(r.radio), name: r.radioName ?? r.title, ring: r.radio ? 'none' : '2px solid ' + t.control, fill: r.radio ? t.accentFill : 'transparent', tick: r.radio ? '#ffffff' : 'transparent' },
+    dot: dot ? { fill: dot[0], line: dot[1], color: dot[2] } : null,
+    tag: tag ? { label: tag[0], name: tag[1], line: tag[2], color: tag[3] } : null,
+    value: r.value, valueFace: r.valueMono ? mono : 'inherit',
+    btn: r.btnUnder ? null : made,
+    sw: r.sw === undefined ? null : { checked: String(r.sw), name: r.title, bg: r.sw ? t.accentFill : t.swOff, side: r.sw ? 'flex-end' : 'flex-start', edge: t.edge2 },
+    more: r.more, check: r.check, chev: r.chev ? (r.chev === 'out' ? I.out : 'M9 5l7 7-7 7') : null,
+  };
+};
+const make = {
+  hero: (b) => ({ isHero: true, ...hero[b.kind], button: b.button, title: b.title, sub: b.sub, titleInk: b.kind === 'down' ? t.down : t.fg }),
+  routes: (b) => ({ isRoutes: true, label: 'Routes now: ' + b.lines.map((l) => l[1]).join('; '), lines: b.lines.map(([k, label]) => ({ label, line: route[k][0], color: route[k][1], node: route[k][2], round: route[k][3] })) }),
+  seg: (b) => ({ isSeg: true, head: b.head, label: b.label ?? b.head, dim: b.disabled ? 0.5 : 1, items: b.items.map((label, i) => ({ label, checked: String(i === b.sel), bg: i === b.sel ? t.segOn : 'transparent', shadow: i === b.sel ? t.segShadow : 'none', weight: i === b.sel ? 700 : 500 })) }),
+  group: (b) => ({ isGroup: true, head: b.head, intro: b.intro, foot: b.foot, rows: b.rows.map(row) }),
+  text: (b) => ({ isText: true, title: b.title, body: b.body, align: b.center ? 'center' : 'left', side: b.center ? 20 : 4, size: b.small ? f.cap : f.body, sizeL: b.small ? f.capL : f.bodyL }),
+  line: (b) => ({ isLine: true, text: b.text, link: b.link }),
+  button: (b) => ({ isButton: true, label: b.label, icon: b.icon ? I[b.icon] : null, bg: b.main ? t.accentFill : b.bare ? 'transparent' : t.fill, ink: b.main ? '#ffffff' : t.accent, edge: b.bare ? 'none' : t.edge2 }),
+  notice: (b) => ({ isNotice: true, title: b.title, body: b.body, link: b.link, icon: I[b.icon ?? 'info'], ink: b.tone === 'down' ? t.down : b.tone === 'warn' ? t.bypass : t.fg, bg: b.tone === 'down' ? t.downBg : b.tone === 'warn' ? t.bypassBg : t.card }),
+  search: (b) => ({ isSearch: true, label: b.label, value: b.value ?? '' }),
+  field: (b) => ({ isField: true, label: b.label, value: b.value ?? '', ph: b.ph ?? '', prefix: b.prefix, face: b.mono ? mono : 'inherit', hint: b.error ?? b.hint, hintInk: b.error ? t.down : t.muted, edge: b.error ? '2px solid ' + t.down : '1px solid ' + t.control }),
+  chips: (b) => ({ isChips: true, head: b.head, items: b.items.map((label, i) => ({ label, on: String(i === b.sel), bg: i === b.sel ? t.fg : t.fill, ink: i === b.sel ? t.bg : t.fg })) }),
+  badge: (b) => ({ isBadge: true, icon: I[b.icon], at: b.center ? 'center' : 'flex-start', bg: b.tone === 'down' ? t.downBg : t.fill, ink: b.tone === 'down' ? t.down : t.fg }),
+  logo: () => ({ isLogo: true }),
+  camera: (b) => ({ isCamera: true, live: !b.ask, ask: b.ask, button: b.button, h: b.h ?? 330 }),
+  space: () => ({ isSpace: true }),
+};
+return { t, f, min: this.props.min ?? 0, items: (this.props.blocks ?? [{ k: 'text', body: 'Content blocks for the iPhone screens. Every screen sheet passes its own.' }]).map((b) => make[b.k](b)) };
+}
+}
+</script>
+</body>
+</html>

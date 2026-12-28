@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Large text and other sizes on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 2040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; flex-direction: column; gap: 48px">
+  <div style="display: flex; gap: 52px"><sc-for list="{{texts}}" as="p" hint-placeholder-count="6"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" text="{{p.text}}" hint-size="402px,874px"></dc-import></div></sc-for></div>
+  <div style="display: flex; align-items: flex-start; gap: 52px"><sc-for list="{{sizes}}" as="p" hint-placeholder-count="5"><div style="flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" size="{{p.size}}" hint-size="{{p.hint}}"></dc-import></div></sc-for></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":2040}}'>
+class Component extends DCLogic {
+renderVals() {
+const address = { over: 'My address', title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' };
+const hero = { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected', sub: 'Full profile · since 09:14' };
+const routes = { k: 'routes', lines: [['through', 'LAN · through the VPN'], ['through', 'Internet · through REALITY'], ['direct', '2 never rules · direct']] };
+const seg = { k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2 };
+const cards = { k: 'group', rows: [address, { title: 'Exit route', value: 'REALITY', chev: true }, { title: 'Network', value: 'Wi-Fi', chev: true }, { title: 'Rules', value: '3 always, 2 never', chev: true }] };
+const status = { title: 'Status', tab: 0, actions: ['dots'], blocks: [hero, routes, seg, cards] };
+const peer = (dot, title, ...lines) => ({ dot, title, strong: true, chev: true, lines });
+const peers = { large: 'Peers', tab: 1, blocks: [{ k: 'search', label: 'Search peers' }, { k: 'line', text: '5 peers on home · 4 online', link: 'Change Hub' }, { k: 'group', rows: [peer('on', 'desk-01', '10.66.0.22', 'Online · Computer'), peer('on', 'nas-04', '10.66.0.24', 'Online · Computer', 'Local network', 'Also bank, files'), peer('off', 'phone-03', '10.66.0.25', 'Last seen 2 h ago')] }] };
+const rule = (tag, title, ...lines) => ({ tag, title, lines, more: 'Actions for ' + title });
+const rules = { large: 'Rules', tab: 3, actions: ['swap', 'plus'], plusName: 'Add a rule', blocks: [{ k: 'chips', items: ['All · 3', 'Always · 2', 'Never · 1'], sel: 0 }, { k: 'group', rows: [rule('never', 'photos.example.com', 'This name only'), rule('always', 'example.com', 'And subdomains')] }] };
+const scan = { blocks: [{ k: 'logo' }, { k: 'text', title: 'Add this iPhone', body: 'Import the bundle your admin made for this device. Scan its code in the companion on a computer.' }, { k: 'camera', h: 250 }, { k: 'space' }, { k: 'button', label: 'Open a Bundle File', icon: 'file' }, { k: 'text', small: true, center: true, body: 'No bundle yet? Ask your admin to add this iPhone.' }] };
+const permission = { blocks: [{ k: 'badge', icon: 'key' }, { k: 'text', title: 'Let GrouPN set up a VPN', body: "GrouPN uses iOS's VPN to reach your peers and send internet traffic through your server. iOS asks you next. Choose Allow." }, { k: 'space' }, { k: 'button', main: true, label: 'Set Up the VPN' }] };
+return {
+  texts: [{ name: 'Text at 200 %', text: 'double', screen: status }, { name: 'Text at 200 %, scrolled', text: 'double', screen: { title: 'Status', tab: 0, actions: ['dots'], blocks: [seg, cards] } }, { name: 'Text at 200 %, Peers', text: 'double', screen: peers }, { name: 'Largest text', text: 'largest', screen: status }, { name: 'Largest text, scrolled', text: 'largest', screen: { title: 'Status', tab: 0, actions: ['dots'], blocks: [cards] } }, { name: 'Largest text, Rules', text: 'largest', screen: rules }],
+  sizes: [{ name: 'iPhone SE', size: 'small', hint: '375px,667px', screen: status }, { name: 'iPhone SE, first run', size: 'small', hint: '375px,667px', screen: scan }, { name: 'iPhone Pro Max', size: 'large', hint: '440px,956px', screen: status }, { name: 'Landscape, or an open iPhone Duo: one centered column', size: 'wide', hint: '760px,560px', screen: peers }, { name: 'iPhone SE, permission', size: 'small', hint: '375px,667px', screen: permission }],
+};
+}
+}
+</script>
+</body>
+</html>

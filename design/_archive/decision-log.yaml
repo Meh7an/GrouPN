@@ -1106,3 +1106,174 @@ records:
     status: active
     supersedes: null
     date: 2026-12-27
+  - id: D059
+    stage: S2
+    title: iPhone as a platform
+    question: "Which is the oldest iOS version, and is there an iPad app?"
+    axis: null
+    options: [ios.26-iphone, ios.18-iphone, ios.26-iphone-and-ipad]
+    recommended: ios.26-iphone
+    choice: ios.26-iphone
+    modules: []
+    values: ["stack=ios:swiftui, ios 26 and later", "distribution=TestFlight, internal testers", "wide=one centered column, 520 pt at most", "model=the Android app"]
+    reason: "One look, Liquid Glass everywhere; every iPhone from the iPhone 11 on can be updated."
+    decided_by: user
+    door: one-way
+    depends_on: [D003]
+    constrains: []
+    revisit_if: "Someone in the group has an iPhone that can't be updated, or an iPad app is wanted."
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D060
+    stage: S6
+    title: Navigation on iPhone
+    question: "Which tabs, and how is Hubs reached?"
+    axis: null
+    options: [tabs.four-with-more-on-status, tabs.five-with-settings]
+    recommended: tabs.four-with-more-on-status
+    choice: tabs.four-with-more-on-status
+    modules: []
+    values: ["tabs=Status, Peers, Services, Rules", "more=Hubs, Import Bundle, Diagnostics, Settings", "add=a plus in the toolbar"]
+    reason: "The same as the other four apps."
+    decided_by: user
+    door: one-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D061
+    stage: S4
+    title: Extras on iPhone
+    question: "Which of the control, the widget and the Live Activity belong in 0.3.6?"
+    axis: null
+    options: [extras.control, extras.control-and-widget, extras.all]
+    recommended: extras.control
+    choice: extras.control
+    modules: []
+    values: ["control=toggles the selected hub", "locked=asks to unlock first, on and off", "bundle_file=opens from AirDrop, Files and Mail"]
+    reason: "The control is the counterpart of the quick-settings tile. A widget can be out of date, and a Live Activity ends after 8 hours."
+    decided_by: user
+    door: one-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: "The trial finds that a control can't turn the VPN on."
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D062
+    stage: S10
+    title: Accent on iPhone
+    question: "Which color do main buttons, switches and the selected tab have?"
+    axis: null
+    options: [accent.ios-blue, accent.teal]
+    recommended: accent.ios-blue
+    choice: accent.ios-blue
+    modules: []
+    values: ["light=#0059c2 text, #0061d1 fill", "dark=#6cb2ff text, #1a69dc fill, #a9d1ff selected tab", "contrast=#003f8f, dark #a9d1ff and #0a4ba8", "file=design/tokens/tokens.ios.json"]
+    reason: "Teal keeps its one meaning. iOS's own blue is under 4.5:1 for small text, so it is a step darker in light and lighter in dark."
+    decided_by: user
+    door: two-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D063
+    stage: S16
+    title: The round button on iPhone
+    question: "Is the round button glass or a solid fill?"
+    axis: null
+    options: [hero.tinted-glass, hero.solid]
+    recommended: hero.tinted-glass
+    choice: hero.tinted-glass
+    modules: []
+    values: ["glass=only while connected, tinted with the tunnel color", "fallback=solid with Reduce Transparency or Increase Contrast", "elsewhere=only where the system puts it"]
+    reason: "Apple keeps glass on custom controls for the most important ones, and this is the one."
+    decided_by: user
+    door: two-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: "The label is hard to read at one end of iOS 27's glass slider."
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D064
+    stage: S7
+    title: Keeping GrouPN on, and iOS's own switch
+    question: "What stands in for always-on and lockdown?"
+    axis: null
+    options: [keepon.switch-on, keepon.switch-off, keepon.with-block]
+    recommended: keepon.switch-on
+    choice: keepon.switch-on
+    modules: []
+    values: ["mechanism=connect on demand", "block=none in 0.3.6", "states=off with rules, turned off in iOS's Settings, another VPN, permission refused"]
+    reason: "The VPN returns after a restart or when iOS ended it. Blocking traffic outside the VPN is reported to stop app updates."
+    decided_by: user
+    door: two-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: "The trial finds that on demand doesn't behave this way."
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D065
+    stage: S16
+    title: Alerts on iPhone
+    question: "How do the alerts for down and back arrive?"
+    axis: null
+    options: [alerts.passive, alerts.silent-banner]
+    recommended: alerts.passive
+    choice: alerts.passive
+    modules: []
+    values: ["level=passive, no sound asked for", "kinds=down, back, a hub down, a hub back, the build runs out"]
+    reason: "The same as on Android: in the list, no sound, the screen stays dark."
+    decided_by: user
+    door: two-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: null
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D066
+    stage: S7
+    title: A TestFlight build that runs out
+    question: "Where does the app say that a build stops opening after 90 days?"
+    axis: null
+    options: [expiry.settings-status-alert, expiry.settings-only]
+    recommended: expiry.settings-status-alert
+    choice: expiry.settings-status-alert
+    modules: []
+    values: ["settings=always", "status=the last 14 days", "alert=one, 7 days before", "date=the build carries it"]
+    reason: "Someone who never opens Settings would lose the VPN without a warning."
+    decided_by: user
+    door: two-way
+    depends_on: [D059]
+    constrains: []
+    revisit_if: "GrouPN comes to the App Store."
+    status: active
+    supersedes: null
+    date: 2026-12-28
+  - id: D067
+    stage: S20
+    title: iOS app, verify and approve
+    question: "Do you approve the iOS screens on the canvas?"
+    axis: null
+    options: []
+    recommended: null
+    choice: approved
+    modules: []
+    values: ["contrast=67 of 67 pairs pass (light, dark, both with Increase Contrast)", "lint_ui=0 errors, 2 warnings over 15 files", "copy_lint=0 errors, 0 warnings over 48 new strings", "render=all thirteen sheets seen in a local render, no text cut off, large text included", "not_run=real glass, VoiceOver, touch (M7.4), separate evaluator"]
+    reason: "Mehran: Approve all."
+    decided_by: user
+    door: one-way
+    depends_on: [D059, D060, D061, D062, D063, D064, D065, D066]
+    constrains: []
+    revisit_if: "The trial in M7.2 fails on a point, or a change request reopens a stage."
+    status: active
+    supersedes: null
+    date: 2026-12-28

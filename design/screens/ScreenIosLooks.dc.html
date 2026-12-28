@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dark and high contrast on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 1990px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 40px 52px; align-content: start">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="12"><div style="display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" look="{{p.look}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":1990}}'>
+class Component extends DCLogic {
+renderVals() {
+const status = { title: 'Status', tab: 0, actions: ['dots'], blocks: [
+  { k: 'hero', kind: 'on', button: 'Disconnect', title: 'Connected to home', sub: 'Full profile · since 09:14' },
+  { k: 'routes', lines: [['through', 'LAN · home'], ['dead', "LAN · office can't be reached"], ['through', 'Internet · home, through REALITY'], ['direct', '2 never rules · direct']] },
+  { k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2 },
+  { k: 'group', rows: [{ title: 'Hubs', chev: true, lines: ['1 of 3 connected', { text: "office can't be reached", tone: 'down', icon: 'warn' }] }, { over: 'My address on home', title: '10.66.0.21', mono: true, btn: { label: 'Copy', name: 'Copy 10.66.0.21' }, more: 'More for my address' }, { title: 'Exit route', value: 'REALITY', chev: true }] }] };
+const down = { title: 'Status', tab: 0, actions: ['dots'], blocks: [
+  { k: 'hero', kind: 'down', button: 'Disconnect', title: 'VPN down', sub: 'Full profile' },
+  { k: 'routes', lines: [['dead', 'LAN · unreachable until it is back'], ['waiting', 'Internet · waiting for the tunnel'], ['bypass', '3 always rules · direct for now']] },
+  { k: 'seg', label: 'Profile', items: ['LAN', 'Internet', 'Full'], sel: 2 },
+  { k: 'notice', tone: 'warn', icon: 'clock', title: 'GrouPN stops opening on 28 March', body: 'Install the newer build from TestFlight before then.', link: 'Open TestFlight' }] };
+const peer = (dot, title, ...lines) => ({ dot, title, strong: true, chev: true, lines });
+const peers = { large: 'Peers', tab: 1, blocks: [{ k: 'search', label: 'Search peers' }, { k: 'line', text: '4 peers on 2 hubs · 2 online', link: 'Manage Hubs' }, { k: 'group', rows: [
+  peer('on', 'desk-01', '10.66.0.22 on home', 'Online · Computer'), peer('on', 'nas-04', '10.66.0.24 on home', '10.67.0.24 on office', 'Online · Computer · Local network', 'Also bank, files'), peer('unknown', 'build-01', '10.67.0.31 on office', 'Unknown · Computer'), peer('off', 'phone-03', '10.66.0.25 on home', 'Last seen 2 h ago · Phone')] }] };
+const rule = (tag, title, ...lines) => ({ tag, title, lines, more: 'Actions for ' + title });
+const rules = { large: 'Rules', tab: 3, actions: ['swap', 'plus'], plusName: 'Add a rule', blocks: [{ k: 'chips', items: ['All · 5', 'Always · 3', 'Never · 2'], sel: 0 }, { k: 'group', rows: [
+  rule('never', 'photos.example.com', 'This name only'), rule('always', 'example.com', 'And subdomains · selected hub'), rule('always', 'example.org', 'And subdomains · through office', { text: "Skipped: office can't be reached", tone: 'warn', icon: 'warn' }), rule('inactive', 'example.net', { text: 'Inactive: its hub was removed', icon: 'info' })] }],
+  menu: { name: 'Actions for example.com', top: 330, w: 290, items: [{ label: 'Edit…', icon: 'pen' }, { label: 'Move to Never via VPN', icon: 'swap' }, { label: 'Remove example.com', icon: 'trash', danger: true, line: true }] } };
+const settings = { back: 'Back', large: 'Settings', blocks: [
+  { k: 'group', rows: [{ title: 'Keep GrouPN on', lines: ['iOS starts GrouPN again after a restart, or if it stopped.'], sw: true }] },
+  { k: 'group', head: 'Networks and alerts', rows: [{ title: 'Use GrouPN on', value: 'All networks', chev: true }, { title: 'Alert when the VPN goes down', lines: ['And when it is back, without sound'], sw: false }] },
+  { k: 'button', main: true, label: 'Import and Connect' }, { k: 'button', label: 'Open a Bundle File', icon: 'file' }, { k: 'field', label: 'Name on this iPhone', value: 'head office', error: "A name can't contain spaces. Try head-office." }] };
+const hub = (title, selected, action, ...lines) => ({ title, strong: true, radio: selected, lines, btn: { label: action, name: action + ' ' + title }, more: 'More for ' + title });
+const hubs = { back: 'Back to Status', large: 'Hubs', actions: ['plus'], plusName: 'Add Hub', blocks: [{ k: 'group', rows: [hub('home', true, 'Disconnect', 'Connected · Full'), hub('office', false, 'Disconnect', { text: "Can't be reached", tone: 'down', icon: 'warn' }), hub('lab', false, 'Connect', 'Off')] }],
+  alert: { title: 'Remove lab from this iPhone?', body: 'This iPhone disconnects from lab and deletes its keys. To come back, you need a bundle for lab.', stack: true, buttons: [{ label: 'Remove lab', danger: true }, { label: 'Cancel' }] } };
+const all = [['dark', 'Dark', status], ['dark', 'Dark, VPN down', down], ['dark', 'Dark, Peers', peers], ['dark', 'Dark, Rules', rules], ['dark', 'Dark, controls', settings], ['dark', 'Dark, a question', hubs],
+  ['contrast', 'Increase Contrast', status], ['contrast', 'Increase Contrast, VPN down', down], ['contrast', 'Increase Contrast, Rules', rules], ['contrast', 'Increase Contrast, controls', settings], ['darkContrast', 'Dark with Increase Contrast', status], ['darkContrast', 'Dark with Increase Contrast, Peers', peers]];
+return { phones: all.map(([look, name, screen]) => ({ look, name, screen })) };
+}
+}
+</script>
+</body>
+</html>

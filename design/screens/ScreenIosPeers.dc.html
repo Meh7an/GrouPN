@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Peers on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 2776px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="6"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":2776,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const peer = (dot, title, ...lines) => ({ dot, title, strong: true, chev: true, lines });
+const search = (value) => ({ k: 'search', label: 'Search peers', value });
+const list = (blocks) => ({ large: 'Peers', tab: 1, blocks });
+const copy = (text) => ({ label: 'Copy', name: 'Copy ' + text });
+const nas = peer('on', 'nas-04', '10.66.0.24 on home', '10.67.0.24 on office', 'Online · Computer · Local network', 'Also bank, files');
+return { phones: [
+  { name: 'One hub', screen: list([search(), { k: 'line', text: '5 peers on home · 4 online', link: 'Change Hub' }, { k: 'group', rows: [
+    peer('on', 'desk-01', '10.66.0.22 · Online · Computer'), peer('on', 'laptop-02', '10.66.0.23 · Online · Computer'),
+    peer('on', 'nas-04', '10.66.0.24 · Online · Computer', 'Local network', 'Also bank, files'), peer('on', 'phone-06', '10.66.0.26 · Online · Phone'),
+    peer('off', 'phone-03', '10.66.0.25 · Last seen 2 h ago', 'Phone')] }]) },
+  { name: 'Several hubs, one without an answer', screen: list([search(), { k: 'line', text: '4 peers on 2 hubs · 2 online', link: 'Manage Hubs' },
+    { k: 'notice', tone: 'warn', icon: 'warn', title: "office can't be reached", body: 'Its peers show as Unknown until it answers.' },
+    { k: 'group', rows: [peer('on', 'desk-01', '10.66.0.22 on home', 'Online · Computer'), nas, peer('unknown', 'build-01', '10.67.0.31 on office', 'Unknown · Computer')] }]) },
+  { name: 'Search by a name', screen: list([search('bank'), { k: 'group', rows: [peer('on', 'nas-04', '10.66.0.24 on home', '10.67.0.24 on office', 'Online · Computer · Local network', 'Also bank, files')] }]) },
+  { name: 'A peer', screen: { back: 'Back to Peers', large: 'nas-04', blocks: [
+    { k: 'text', body: 'Online · Computer' },
+    { k: 'group', head: 'Addresses', rows: [
+      { over: 'On home', title: '10.66.0.24', mono: true, lines: ['Online · Local network, encrypted'], btn: copy('10.66.0.24, on home') },
+      { over: 'On office', title: '10.67.0.24', mono: true, lines: ['Online · Through office'], btn: copy('10.67.0.24, on office') }] },
+    { k: 'group', head: 'Names', intro: 'Use them wherever you would type the address. They lead to 10.66.0.24.', rows: [
+      { title: 'nas-04', strong: true, lines: ['Its own name'], btn: copy('nas-04') }, { title: 'bank', strong: true, lines: ['Set by hand'], btn: copy('bank') }, { title: 'files', strong: true, lines: ['Set by hand'], btn: copy('files') }] },
+    { k: 'group', head: 'Services on home', rows: [{ title: 'File share', strong: true, lines: ['TCP 445 · Reachable'], btn: copy('10.66.0.24:445') }] }] } },
+  { name: 'The full name only', screen: { back: 'Back to Peers', large: 'desk-01', blocks: [
+    { k: 'text', body: 'Last seen 2 h ago · Computer' },
+    { k: 'group', rows: [{ over: 'Address on office', title: '10.67.0.22', mono: true, btn: copy('10.67.0.22') }, { title: 'Path', value: 'Through office' }] },
+    { k: 'group', head: 'Names', intro: 'Use them wherever you would type the address.', rows: [{ title: 'desk-01.office.groupn.internal', strong: true, lines: ['Its full name. The short one leads to desk-01 on home'], btn: copy('desk-01.office.groupn.internal') }] },
+    { k: 'group', head: 'Services', rows: [{ title: 'Services show for the selected hub, home.', off: true }] }] } },
+  { name: 'Not connected', screen: list([{ k: 'space' }, { k: 'badge', icon: 'people', center: true }, { k: 'text', center: true, body: 'Connect in LAN or Full to see your peers.' }, { k: 'space' }, { k: 'space' }]) },
+] };
+}
+}
+</script>
+</body>
+</html>

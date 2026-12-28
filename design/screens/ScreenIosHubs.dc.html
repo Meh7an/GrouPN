@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hubs on iPhone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 3684px; height: 1040px; box-sizing: border-box; padding: 40px 50px; background: #dfe3e6; color: #15191c; font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; display: flex; gap: 52px">
+  <sc-for list="{{phones}}" as="p" hint-placeholder-count="8"><div style="width: 402px; flex-shrink: 0; display: flex; flex-direction: column; gap: 16px"><h2 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 600">{{p.name}}</h2><dc-import name="IPhone" screen="{{p.screen}}" hint-size="402px,874px"></dc-import></div></sc-for>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":3684,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() {
+const hub = (title, selected, action, ...lines) => ({ title, strong: true, radio: selected, radioName: title, lines, btn: action ? { label: action, name: action + ' ' + title, main: action === 'Connect' && selected } : null, more: 'More for ' + title });
+const intro = { k: 'text', body: 'The selected hub sets your profile, exit route and services. Other connected hubs carry their own LAN and the rules that use them.', small: true };
+const three = { k: 'group', rows: [hub('home', true, 'Disconnect', 'Connected · Full'), hub('office', false, 'Disconnect', 'Connected · LAN' + String.fromCharCode(160) + 'only'), hub('lab', false, 'Connect', 'Off')] };
+const page = (more, blocks) => ({ back: 'Back to Status', large: 'Hubs', actions: ['plus'], plusName: 'Add Hub', blocks: blocks ?? [intro, three], ...more });
+const facts = (rows) => ({ k: 'group', rows });
+return { phones: [
+  { name: 'Hubs', screen: page({}) },
+  { name: 'Hubs with problems', screen: page({}, [intro, { k: 'group', rows: [
+    hub('home', true, 'Disconnect', 'Connected · Full'), { ...hub('office', false, 'Disconnect', { text: "Can't be reached", tone: 'down', icon: 'warn' }, 'GrouPN keeps trying. 1 rule that uses office is skipped until it answers.'), btnUnder: true },
+    hub('lab', false, null, 'Off', { text: 'lab and home both use 10.66.0.0/24. Disconnect home first, then connect lab.', icon: 'info' }), hub('studio', false, 'Connect', 'Off · 1 rule still uses it')] }]) },
+  { name: "A hub's actions", screen: page({ menu: { name: 'More for office', top: 366, w: 290, items: [{ label: 'Select office', icon: 'check' }, { label: 'Copy My Address on office', icon: 'copy' }, { label: 'Rename office…', icon: 'pen' }, { label: 'Remove office…', icon: 'trash', danger: true, line: true }] } }) },
+  { name: 'Rename', screen: page({ alert: { title: 'Rename office', body: 'Only this iPhone uses the name. Rules that use office keep working.', field: 'head office', error: "A name can't contain spaces. Try head-office.", buttons: [{ label: 'Cancel' }, { label: 'Rename Hub', off: true }] } }) },
+  { name: 'Remove', screen: page({ alert: { title: 'Remove office from this iPhone?', body: 'This iPhone disconnects from office and deletes its keys. To come back, you need a bundle for office. 1 rule uses office. It stays in the list but does nothing until you add office again.', stack: true, buttons: [{ label: 'Remove office', danger: true }, { label: 'Cancel' }] } }) },
+  { name: 'Add a hub', screen: { back: 'Back to Hubs', large: 'Add hub', blocks: [{ k: 'text', body: 'Scan the code your admin made for this iPhone on that hub, or open its bundle file.' }, { k: 'camera', h: 370 }, { k: 'space' }, { k: 'button', label: 'Open a Bundle File', icon: 'file' }] } },
+  { name: 'Check the new hub', screen: { back: 'Back', large: 'Add hub', blocks: [{ k: 'field', label: 'Name on this iPhone', value: 'studio', hint: 'Use letters, digits and hyphens. You can rename it later.' },
+    facts([{ title: 'Device', value: 'phone-05' }, { title: 'Address', value: '10.68.0.21', valueMono: true }, { title: 'Profiles', value: 'LAN, Internet, Full' }]),
+    { k: 'text', small: true, body: 'home stays your selected hub. studio carries only its own LAN until you select it or a rule uses it.' }, { k: 'space' },
+    { k: 'button', main: true, label: 'Add and Connect' }, { k: 'button', label: 'Add Only' }, { k: 'text', small: true, body: "The bundle holds this iPhone's private keys. Delete the file after you add the hub." }] } },
+  { name: 'A bundle for a hub you have', screen: { back: 'Back', large: 'Replace office', blocks: [facts([{ title: 'Device', value: 'phone-05' }, { title: 'Address now', value: '10.67.0.21', valueMono: true }, { title: 'New address', value: '10.67.0.40', valueMono: true }]),
+    { k: 'text', small: true, body: 'This iPhone already has office. The new bundle replaces its keys and address. The name office and the rules that use it stay.' }, { k: 'space' },
+    { k: 'button', main: true, label: 'Replace office' }, { k: 'button', label: 'Cancel' }, { k: 'text', small: true, body: "The bundle holds this iPhone's private keys. Delete the file after you add the hub." }] } },
+] };
+}
+}
+</script>
+</body>
+</html>
