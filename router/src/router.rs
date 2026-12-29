@@ -70,6 +70,8 @@ pub struct Limits {
     pub max_udp_flows: usize,
     /// Datagrams waiting for each UDP flow's task.
     pub udp_queue: usize,
+    /// Empty packets of the TUN's size kept for reuse after a burst.
+    pub spare_packets: usize,
 }
 
 impl Limits {
@@ -81,6 +83,7 @@ impl Limits {
         pieces: 8,
         max_udp_flows: MAX_UDP_FLOWS,
         udp_queue: 64,
+        spare_packets: 1024,
     };
 
     /// What one TCP flow holds at most: the stack's buffers, the waiting pieces, and beside them

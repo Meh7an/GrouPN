@@ -57,15 +57,18 @@ const ANDROID_LIMITS: Limits = Limits {
     ..Limits::DESKTOP
 };
 
-/// An iPhone's flows. iOS ends the extension at 50 MiB, and at rest the core takes about 5; the
-/// smaller pieces cost no speed on an iPhone 15 Pro Max (v0.3 M7.2).
+/// An iPhone's flows. iOS ends the extension at 50 MiB, and at rest the core takes about 5. Beside
+/// what is counted here, a flow holds its transport's buffers: 128 stalled downloads with 64 KiB
+/// buffers and reads took 48 MiB on an iPhone 15 Pro Max (v0.3 M7.3). Apple's allocator gives 48 KiB
+/// for 32, and 28 for 28.
 const IOS_LIMITS: Limits = Limits {
-    tcp_buffer: 64 * 1024,
+    tcp_buffer: 28 * 1024,
     max_flows: 128,
-    piece: 16 * 1024,
-    pieces: 4,
-    max_udp_flows: 128,
+    piece: 12 * 1024,
+    pieces: 2,
+    max_udp_flows: 64,
     udp_queue: 32,
+    spare_packets: 64,
 };
 
 const PHONE_LIMITS: Limits = if cfg!(target_os = "ios") {
@@ -1396,13 +1399,18 @@ pub mod tests {
     }
 
     #[test]
-    fn test_an_iphones_tcp_flows_fit_the_extension_at_their_worst() {
+    fn test_an_iphones_flows_fit_the_extension_at_their_worst() {
         const EXTENSION: usize = 50 * 1024 * 1024;
         const AT_REST: usize = 5 * 1024 * 1024;
+        /// What the transport holds for a flow, as measured in the simulator: 28 KiB read and not yet
+        /// decrypted, 48 for the record in work, and Vision's 16.
+        const TRANSPORT: usize = 96 * 1024;
 
-        let worst = IOS_LIMITS.max_flows * IOS_LIMITS.flow_bytes();
+        let tcp = IOS_LIMITS.max_flows * (IOS_LIMITS.flow_bytes() + TRANSPORT);
+        let datagrams = IOS_LIMITS.udp_queue * 1500;
+        let udp = IOS_LIMITS.max_udp_flows * (datagrams + TRANSPORT);
 
-        assert!(AT_REST + worst < EXTENSION, "{worst} bytes of flows");
+        assert!(AT_REST + tcp + udp < EXTENSION, "{tcp} and {udp} bytes");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

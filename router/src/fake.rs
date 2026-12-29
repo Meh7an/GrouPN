@@ -34,7 +34,7 @@ use crate::{
     platform::{
         Device, NetworkConfig, PacketIo, PeerNaming, PhysicalPath, Platform, TunConfig, Wake,
     },
-    router::TUN,
+    router::{Limits, TUN},
     stack::device::QueueDevice,
 };
 
@@ -163,7 +163,7 @@ pub enum Outcome {
 
 impl Host {
     pub fn new(to_stack: Arc<Wire>, to_host: Arc<Wire>, mtu: usize) -> Self {
-        let mut device = QueueDevice::new(mtu);
+        let mut device = QueueDevice::new(mtu, Limits::DESKTOP.spare_packets);
         let mut iface = Interface::new(
             IfaceConfig::new(HardwareAddress::Ip),
             &mut device,

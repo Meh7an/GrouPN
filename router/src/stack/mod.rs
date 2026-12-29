@@ -146,7 +146,7 @@ impl fmt::Debug for Engine {
 
 impl Engine {
     fn new(config: &Config, waker: Arc<dyn Wake>) -> Self {
-        let mut device = QueueDevice::new(config.mtu);
+        let mut device = QueueDevice::new(config.mtu, config.limits.spare_packets);
         let mut iface_config = IfaceConfig::new(HardwareAddress::Ip);
         iface_config.random_seed = seed();
         let mut iface = Interface::new(iface_config, &mut device, Instant::now());

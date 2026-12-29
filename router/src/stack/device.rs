@@ -5,9 +5,6 @@ use smoltcp::{
     time::Instant,
 };
 
-/// Spare buffers kept for reuse; beyond this a burst's extra buffers are freed.
-const MAX_SPARE: usize = 1024;
-
 /// One packet in a buffer of `mtu` bytes, of which the first `len` are used.
 #[derive(Debug)]
 pub struct Packet {
@@ -29,26 +26,50 @@ pub struct QueueDevice {
     mtu: usize,
     rx: VecDeque<Packet>,
     tx: RefCell<VecDeque<Packet>>,
-    spare: RefCell<Vec<Vec<u8>>>,
+    spare: Spare,
+}
+
+/// Buffers kept for reuse; beyond `most` a burst's extra ones are freed.
+#[derive(Debug)]
+struct Spare {
+    buffers: RefCell<Vec<Vec<u8>>>,
+    most: usize,
+}
+
+impl Spare {
+    fn take(&self, mtu: usize) -> Vec<u8> {
+        let spare = self.buffers.borrow_mut().pop();
+        spare.unwrap_or_else(|| vec![0; mtu])
+    }
+
+    fn give(&self, buf: Vec<u8>) {
+        let mut buffers = self.buffers.borrow_mut();
+        if buffers.len() < self.most {
+            buffers.push(buf);
+        }
+    }
 }
 
 impl QueueDevice {
-    pub fn new(mtu: usize) -> Self {
+    pub fn new(mtu: usize, most_spare: usize) -> Self {
         Self {
             mtu,
             rx: VecDeque::new(),
             tx: RefCell::new(VecDeque::new()),
-            spare: RefCell::new(Vec::new()),
+            spare: Spare {
+                buffers: RefCell::new(Vec::new()),
+                most: most_spare,
+            },
         }
     }
 
     /// A buffer that holds one packet of up to `mtu` bytes.
     pub fn buffer(&self) -> Vec<u8> {
-        take_spare(&self.spare, self.mtu)
+        self.spare.take(self.mtu)
     }
 
     pub fn recycle(&self, buf: Vec<u8>) {
-        give_spare(&self.spare, buf);
+        self.spare.give(buf);
     }
 
     /// Queues a packet that arrived from the TUN for smoltcp's next poll.
@@ -71,17 +92,6 @@ impl QueueDevice {
             tx: &self.tx,
             spare: &self.spare,
         }
-    }
-}
-
-fn take_spare(spare: &RefCell<Vec<Vec<u8>>>, mtu: usize) -> Vec<u8> {
-    spare.borrow_mut().pop().unwrap_or_else(|| vec![0; mtu])
-}
-
-fn give_spare(spare: &RefCell<Vec<Vec<u8>>>, buf: Vec<u8>) {
-    let mut spare = spare.borrow_mut();
-    if spare.len() < MAX_SPARE {
-        spare.push(buf);
     }
 }
 
@@ -119,7 +129,7 @@ impl phy::Device for QueueDevice {
 #[derive(Debug)]
 pub struct RxToken<'a> {
     packet: Packet,
-    spare: &'a RefCell<Vec<Vec<u8>>>,
+    spare: &'a Spare,
 }
 
 impl phy::RxToken for RxToken<'_> {
@@ -128,7 +138,7 @@ impl phy::RxToken for RxToken<'_> {
         F: FnOnce(&[u8]) -> R,
     {
         let result = f(self.packet.bytes());
-        give_spare(self.spare, self.packet.buf);
+        self.spare.give(self.packet.buf);
         result
     }
 }
@@ -137,7 +147,7 @@ impl phy::RxToken for RxToken<'_> {
 pub struct TxToken<'a> {
     mtu: usize,
     tx: &'a RefCell<VecDeque<Packet>>,
-    spare: &'a RefCell<Vec<Vec<u8>>>,
+    spare: &'a Spare,
 }
 
 impl phy::TxToken for TxToken<'_> {
@@ -145,7 +155,7 @@ impl phy::TxToken for TxToken<'_> {
     where
         F: FnOnce(&mut [u8]) -> R,
     {
-        let mut buf = take_spare(self.spare, self.mtu);
+        let mut buf = self.spare.take(self.mtu);
         if buf.len() < len {
             buf.resize(len, 0);
         }

@@ -30,9 +30,15 @@ use crate::{
     reality::server_name,
 };
 
-const READ_CHUNK: usize = 64 * 1024;
+/// How much is read at once. A connection keeps a buffer of this size and more, also an idle one, and
+/// an iPhone ends the VPN extension at 50 MiB.
+const READ_CHUNK: usize = if cfg!(target_os = "ios") {
+    12 * 1024
+} else {
+    64 * 1024
+};
 /// Once this much of the buffer has been consumed, the rest moves to its front.
-const COMPACT_AT: usize = 32 * 1024;
+const COMPACT_AT: usize = READ_CHUNK / 2;
 const RECORD_HEADER_LEN: usize = 5;
 
 /// rustls's provider with Chrome's key-exchange groups: X25519MLKEM768 first, so rustls offers
@@ -248,6 +254,7 @@ where
 
     fn poll_fill(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let len = self.incoming.len();
+        self.incoming.reserve_exact(READ_CHUNK);
         self.incoming.resize(len + READ_CHUNK, 0);
         let mut buf = ReadBuf::new(&mut self.incoming[len..]);
         let polled = Pin::new(&mut self.io).poll_read(cx, &mut buf);

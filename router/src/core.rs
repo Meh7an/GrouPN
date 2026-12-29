@@ -43,6 +43,9 @@ const SNIFF_WAIT: Duration = Duration::from_millis(300);
 /// How long a UDP flow waits for more client Initials while its QUIC SNI is incomplete.
 const QUIC_WAIT: Duration = Duration::from_millis(150);
 pub const UDP_IDLE: Duration = Duration::from_secs(60);
+/// How long a UDP flow must have been quiet before a new one may take its place. Busy flows that took
+/// each other's places would each dial anew, without end.
+pub const UDP_QUIET: Duration = Duration::from_secs(1);
 const DNS_PORT: u16 = 53;
 /// How long a DNS client may keep a TCP connection without asking.
 const DNS_IDLE: Duration = Duration::from_secs(10);
@@ -727,7 +730,8 @@ impl<P: Platform, E: Exit> Core<P, E> {
     }
 
     /// Queues a datagram on its flow. A new flow's id, queue and activity come back for its task.
-    /// Where the platform has no room for one more, it takes the place of the oldest.
+    /// Where there is no room for one more, it takes the place of the one quiet for longest, or is
+    /// dropped while all of them are busy.
     fn enqueue(
         &self,
         limits: &Limits,
@@ -744,6 +748,7 @@ impl<P: Platform, E: Exit> Core<P, E> {
             let oldest = sessions
                 .iter()
                 .min_by_key(|(_, session)| session.activity.at())
+                .filter(|(_, session)| session.activity.at().elapsed() >= UDP_QUIET)
                 .map(|(key, _)| *key)?;
             sessions.remove(&oldest);
             self.counters.evicted.fetch_add(1, Ordering::Relaxed);

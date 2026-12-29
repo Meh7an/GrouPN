@@ -26,7 +26,9 @@ use tokio::{
 };
 
 use crate::{
-    AppFailure, AppPaths, Error, Event, Limits, Marking, Router, TUN, Toward, dns,
+    AppFailure, AppPaths, Error, Event, Limits, Marking, Router, TUN, Toward,
+    core::UDP_QUIET,
+    dns,
     fake::{Asked, DOH_ANSWER, FakeExit, FakePlatform, Host, Outcome, PROFILE, VPN},
     net::Target,
     packet,
@@ -709,7 +711,7 @@ async fn test_oversized_datagrams_are_dropped_and_counted() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn test_udp_flows_past_the_limit_replace_the_oldest() {
+async fn test_udp_flows_past_the_limit_replace_the_oldest_quiet_one() {
     for most in [Limits::DESKTOP.max_udp_flows, 3] {
         let rig = Rig::with_limits(Limits {
             max_udp_flows: most,
@@ -721,6 +723,9 @@ async fn test_udp_flows_past_the_limit_replace_the_oldest() {
         let host = rig.platform.host();
         let public = SocketAddrV4::new(PUBLIC, rig.port);
         for port in 0..=most {
+            if port == most {
+                std::thread::sleep(UDP_QUIET);
+            }
             let port = 10_000 + u16::try_from(port).unwrap();
             assert!(host.datagram(port, public, b"ping").is_some());
         }
@@ -729,6 +734,31 @@ async fn test_udp_flows_past_the_limit_replace_the_oldest() {
         assert_eq!(evicted, 1, "{most} at most");
         assert_eq!(rig.exit.targets().len(), most + 1);
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_a_busy_udp_flow_keeps_its_place_from_a_new_one() {
+    let rig = Rig::with_limits(Limits {
+        max_udp_flows: 2,
+        ..Limits::DESKTOP
+    })
+    .await;
+    let plan = plan(&sample(), Mode::Full, TunnelState::Up);
+    rig.router.apply(&plan).await.unwrap();
+    let host = rig.platform.host();
+    let public = SocketAddrV4::new(PUBLIC, rig.port);
+
+    for _ in 0..5 {
+        for port in [4001, 4002] {
+            assert!(host.datagram(port, public, b"ping").is_some());
+        }
+        let client = SocketAddr::from((TUN.address, 4003));
+        host.send_packet(packet::build(client, public.into(), b"ping").unwrap());
+    }
+
+    let evicted = rig.router.core().counters.evicted.load(Ordering::Relaxed);
+    assert_eq!(evicted, 0);
+    assert_eq!(rig.exit.targets().len(), 2, "no flow was dialed anew");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -755,9 +785,13 @@ async fn test_without_room_open_flows_go_on_and_new_ones_wait() {
         host.exchange(open, b"more", 4),
         Outcome::Data(b"more".to_vec())
     );
+    std::thread::sleep(UDP_QUIET);
     assert!(host.datagram(4002, public, b"ping").is_some());
     let evicted = rig.router.core().counters.evicted.load(Ordering::Relaxed);
-    assert_eq!(evicted, 1, "a new UDP flow takes the oldest one's place");
+    assert_eq!(
+        evicted, 1,
+        "a new UDP flow takes the oldest quiet one's place"
+    );
 
     // The client sends its SYN again by itself.
     rig.platform.full.store(false, Ordering::Relaxed);
