@@ -1,0 +1,4 @@
+/build/
+xcuserdata/
+# The development team's id, for signed builds.
+/Local.xcconfig

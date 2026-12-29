@@ -108,6 +108,12 @@ Changes to anyone else, or to the hub, need an admin signature:
 - **On an Android phone:** the GrouPN app keeps the phone's WireGuard key and VLESS ID in its
   private storage, and leaves them out of Android's cloud backup and its transfer to a new
   phone ([android.md](android.md#a-new-phone)).
+- **On an iPhone** (the app is not released yet): only the VPN extension opens the phone's state, which
+  holds the keys. The file is encrypted (XChaCha20-Poly1305) and lies in the app group's folder, which
+  iOS keeps closed until the first unlock after a restart. Its key is in the Keychain, for this device
+  only, so a backup put on another iPhone cannot open the file. A state that does not open is never
+  replaced by the app itself: only **Start Over** puts it aside. The app asks the extension for every
+  change and never sees a key, except in a bundle that it hands over.
 - **On the hub:** the companion's database holds every key, in `/var/lib/groupn`, readable by
   root alone.
 - **In memory and logs:** keys, IDs and certificates have their own types, which print as
@@ -149,7 +155,9 @@ checksums, the signature and the attestation before installing
 
 ## Limits
 
-- Secrets on disk are protected by file permissions only, not encrypted at rest.
+- Secrets on disk are protected by file permissions only, not encrypted at rest, except on an iPhone.
+- After a restart, an iPhone's traffic goes without GrouPN until the first unlock, *always* rules
+  included: the keys cannot be read before.
 - Anyone in the `groupn` group, or any interactive user on Windows, can change the device's
   connection and rules.
 - When the hub cannot be reached, *always via VPN* rules go direct until it is back. There is no

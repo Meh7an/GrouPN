@@ -164,13 +164,14 @@ jobs:
         timeout-minutes: 10
         run: >-
           cargo clippy --locked --target aarch64-apple-ios
-          -p mobile-core -p agent -p router --no-default-features --lib -- -D warnings
+          -p mobile-core -p agent -p router --no-default-features --features mobile-core/sealed
+          --lib -- -D warnings
 
       - name: Build
         timeout-minutes: 20
         run: >-
           cargo rustc --release --locked --target aarch64-apple-ios
-          -p mobile-core --no-default-features --lib --crate-type staticlib
+          -p mobile-core --no-default-features --features sealed --lib --crate-type staticlib
 
       - name: Generate the Swift bindings
         run: |
@@ -179,11 +180,17 @@ jobs:
             --language swift --no-format --out-dir "$RUNNER_TEMP/swift"
           grep -q "class Core" "$RUNNER_TEMP/swift/mobile_core.swift"
 
+      # The agent's part of it is no iPhone's own, and no other job has the feature.
+      - name: Test the sealed state
+        timeout-minutes: 10
+        run: cargo test --locked -p agent --features sealed-state --lib -- seal store resting
+
       - name: Build the tests
         timeout-minutes: 10
         run: >-
           cargo test --locked --target aarch64-apple-ios-sim
-          -p mobile-core -p router --no-default-features --lib --no-run
+          -p mobile-core -p router --no-default-features --features mobile-core/sealed
+          --lib --no-run
 
       # A running simulator leaves the runner so little that compiling beside it, or packing the
       # cache afterwards, never ended. So it runs for the tests alone.
@@ -200,7 +207,80 @@ jobs:
         timeout-minutes: 10
         run: >-
           cargo test --locked --target aarch64-apple-ios-sim
-          -p mobile-core -p router --no-default-features --lib
+          -p mobile-core -p router --no-default-features --features mobile-core/sealed --lib
+
+      - name: Stop the simulator
+        if: always()
+        timeout-minutes: 5
+        run: xcrun simctl shutdown all
+
+  # The iOS app with its VPN extension, built for the simulator and not signed, and the tests of the
+  # package both are made of, which run the real core. The older image has a simulator with iOS 26,
+  # the oldest the app runs on; its Xcode does not read the project, only the package. No cache: the
+  # repository's caches are near GitHub's limit.
+  ios-app:
+    name: iOS app (${{ matrix.image }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: xcode-27
+            xcode: /Applications/Xcode_27.3.app/Contents/Developer
+          - image: macos-latest
+            xcode: ""
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the project names no development team
+        run: |
+          ! grep -rn 'DEVELOPMENT_TEAM' apps/ios --include='*.xcproj' --include='*.pbxproj' \
+            --include='*.xcconfig'
+
+      - name: Install the toolchain and the simulator's target
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          [ -z "$XCODE" ] || echo "DEVELOPER_DIR=$XCODE" >> "$GITHUB_ENV"
+          rustup toolchain install
+          rustup target add aarch64-apple-ios-sim
+
+      - name: Build the core
+        timeout-minutes: 25
+        run: |
+          xcodebuild -version
+          bash apps/ios/build-core.sh sim
+
+      - name: Build the app
+        if: matrix.xcode != ''
+        timeout-minutes: 10
+        run: >-
+          xcodebuild build -quiet -project apps/ios/GrouPN/GrouPN.xcodeproj -scheme GrouPN
+          -configuration Release -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath apps/ios/build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+
+      - name: Build the tests
+        timeout-minutes: 10
+        working-directory: apps/ios/GrouPNKit
+        run: >-
+          xcodebuild build-for-testing -quiet -scheme GrouPNKit
+          -destination 'generic/platform=iOS Simulator'
+          -derivedDataPath ../build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+
+      - name: Test
+        timeout-minutes: 15
+        working-directory: apps/ios/GrouPNKit
+        run: |
+          id=$(xcrun simctl list devices available --json |
+            jq -r '[.devices[][] | select(.name | startswith("iPhone"))][0].udid // empty')
+          [ -n "$id" ] || { echo "the runner has no iPhone simulator" >&2; exit 1; }
+          xcrun simctl boot "$id"
+          xcrun simctl bootstatus "$id"
+          xcodebuild test-without-building -scheme GrouPNKit -destination "id=$id" \
+            -derivedDataPath ../build -parallel-testing-enabled NO
 
       - name: Stop the simulator
         if: always()

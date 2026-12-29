@@ -1,0 +1,11 @@
+.DS_Store
+/.build
+/Packages
+# What build-core.sh makes from apps/mobile-core.
+/Core
+/Sources/MobileCore
+xcuserdata/
+DerivedData/
+.swiftpm/configuration/registries.json
+.swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata
+.netrc

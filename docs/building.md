@@ -140,6 +140,27 @@ Debug builds carry both ABIs and install as **GrouPN dev** (`tech.mehran.groupn.
 a release install. The release APK is arm64 only; the release workflow signs it with the GrouPN
 Android key, and checks the certificate against `packaging/android/signing-cert.sha256`.
 
+### iOS
+
+The app is not released yet. `apps/ios/GrouPN` is the Xcode project, with the app and its VPN
+extension; both are made of the Swift package `apps/ios/GrouPNKit`, which runs the `mobile-core`
+crate. It needs Xcode 27 and the Rust targets `aarch64-apple-ios` and `aarch64-apple-ios-sim`. Build
+the core first, and again after a change of it; what the script makes is not in git:
+
+```sh
+cd apps/ios
+bash build-core.sh sim            # or: sim device
+xcodebuild build -project GrouPN/GrouPN.xcodeproj -scheme GrouPN \
+  -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO
+cd GrouPNKit
+xcodebuild test -scheme GrouPNKit -destination 'platform=iOS Simulator,name=iPhone 17' ARCHS=arm64
+```
+
+The simulator runs no VPN extension, so there the app opens and gets no answer; the package's tests
+run the extension's code with the real core. For an iPhone, put `DEVELOPMENT_TEAM = ` and your
+team's id into `apps/ios/Local.xcconfig`, which git ignores, and pass it with `-xcconfig`. The
+identifiers in the project belong to GrouPN: another team needs its own.
+
 ## The fake agent
 
 `fake-agent` serves the agent's API on the same kind of endpoint, plays scripted states, and
